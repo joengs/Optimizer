@@ -1,0 +1,9 @@
+namespace Optimizer.Core.Models;
+
+public sealed class OptimizerSettings
+{
+    public bool AutoBoost { get; set; } = false;
+    public bool PauseSearch { get; set; } = true;
+    public bool PauseSysMain { get; set; } = true;
+    public bool RestoreWhenGameExits { get; set; } = true;
+}
