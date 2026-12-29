@@ -9,6 +9,12 @@ internal static class NativeMethods
     public const uint ProcessQueryLimitedInformation = 0x1000;
     public const uint ProcessSetInformation = 0x0200;
     public const uint ProcessQueryInformation = 0x0400;
+    public const uint ProcessSetQuota = 0x0100;
+    public const int SystemMemoryListInformation = 80;
+    public const int MemoryFlushModifiedList = 3;
+    public const int MemoryPurgeStandbyList = 4;
+    public const uint PdhFmtLarge = 0x00000400;
+    public const uint PdhMoreData = 0x800007D2;
     public const uint TokenAdjustPrivileges = 0x0020;
     public const uint TokenQuery = 0x0008;
     public const uint SePrivilegeEnabled = 0x00000002;
@@ -59,6 +65,30 @@ internal static class NativeMethods
 
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx buffer);
+
+    [DllImport("psapi.dll", SetLastError = true)]
+    public static extern bool EmptyWorkingSet(IntPtr processHandle);
+
+    [DllImport("ntdll.dll")]
+    public static extern int NtSetSystemInformation(int systemInformationClass, ref int systemInformation, int systemInformationLength);
+
+    [DllImport("dxgi.dll")]
+    public static extern int CreateDXGIFactory1(ref Guid riid, out IntPtr factory);
+
+    [DllImport("pdh.dll", CharSet = CharSet.Unicode)]
+    public static extern uint PdhOpenQuery(string? dataSource, IntPtr userData, out IntPtr query);
+
+    [DllImport("pdh.dll", CharSet = CharSet.Unicode, EntryPoint = "PdhAddEnglishCounterW")]
+    public static extern uint PdhAddEnglishCounter(IntPtr query, string fullCounterPath, IntPtr userData, out IntPtr counter);
+
+    [DllImport("pdh.dll")]
+    public static extern uint PdhCollectQueryData(IntPtr query);
+
+    [DllImport("pdh.dll", EntryPoint = "PdhGetFormattedCounterArrayW")]
+    public static extern uint PdhGetFormattedCounterArray(IntPtr counter, uint format, ref uint bufferSize, out uint itemCount, IntPtr buffer);
+
+    [DllImport("pdh.dll")]
+    public static extern uint PdhCloseQuery(IntPtr query);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern IntPtr LocalFree(IntPtr hMem);
@@ -157,5 +187,34 @@ internal static class NativeMethods
         public uint PrivilegeCount;
         public Luid Luid;
         public uint Attributes;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct DxgiAdapterDesc
+    {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string Description;
+        public uint VendorId;
+        public uint DeviceId;
+        public uint SubSysId;
+        public uint Revision;
+        public UIntPtr DedicatedVideoMemory;
+        public UIntPtr DedicatedSystemMemory;
+        public UIntPtr SharedSystemMemory;
+        public long AdapterLuid;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PdhFmtCounterValue
+    {
+        public uint CStatus;
+        public long LargeValue;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PdhFmtCounterValueItem
+    {
+        public IntPtr Name;
+        public PdhFmtCounterValue Value;
     }
 }

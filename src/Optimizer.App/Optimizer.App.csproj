@@ -17,7 +17,7 @@
     <RootNamespace>Optimizer.App</RootNamespace>
     <AssemblyName>Optimizer</AssemblyName>
     <ApplicationIcon>Assets\o7.ico</ApplicationIcon>
-    <Product>Windows Game Optimizer</Product>
+    <Product>O7 Optimizer</Product>
     <Description>Allocates PC resources to a game by suspending non-allowlisted background apps.</Description>
   </PropertyGroup>
 

@@ -16,6 +16,7 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
         PrivilegeHelper.TryEnableDebugPrivilege();
+        PrivilegeHelper.TryEnableMemoryPrivileges();
         ProcessPriorityNative.KeepCurrentProcessResponsive();
 
         if (e.Args.Any(arg => arg.Equals("--self-test", StringComparison.OrdinalIgnoreCase)))

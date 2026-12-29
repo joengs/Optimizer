@@ -21,13 +21,9 @@ public sealed class GameWatcher : IDisposable
 
     public void Start()
     {
-        foreach (var process in Optimizer.Native.ProcessNative.EnumerateProcesses())
+        foreach (var game in _engine.FindRunningGames())
         {
-            var match = _engine.Profile.Games.FirstOrDefault(game => ProfileStore.Matches(game, process.Name, process.Path));
-            if (match is not null)
-            {
-                _gamesRunningAtStart.Add(ProtectedProcessCatalog.NormalizeName(match.ExeName));
-            }
+            _gamesRunningAtStart.Add(ProtectedProcessCatalog.NormalizeName(game.ExeName));
         }
 
         _timer.Start();

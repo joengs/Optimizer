@@ -21,6 +21,7 @@ public static class SelfTest
         try
         {
             PrivilegeHelper.TryEnableDebugPrivilege();
+            PrivilegeHelper.TryEnableMemoryPrivileges();
 
             var tempRoot = Path.Combine(Path.GetTempPath(), "OptimizerSelfTest-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tempRoot);
@@ -77,6 +78,17 @@ public static class SelfTest
             Check("keep-cursor-node", !inspector.ShouldSuspend(node, cursorProfile, null, tree), "Cursor helper processes stay running.");
             Check("keep-cursor-nested-node", !inspector.ShouldSuspend(nested, cursorProfile, null, tree), "Nested Cursor helpers stay running.");
 
+            using (var metrics = new SystemMetricsNative())
+            {
+                var sample = metrics.Sample();
+                Thread.Sleep(250);
+                sample = metrics.Sample();
+                Check("ram-metrics", sample.TotalMemoryBytes > 0 && sample.AvailableMemoryBytes > 0,
+                    $"RAM available {sample.AvailableMemoryBytes / (1024 * 1024)} MB of {sample.TotalMemoryBytes / (1024 * 1024)} MB.");
+                Check("vram-metrics", sample.DedicatedVideoTotalBytes > 0,
+                    $"VRAM used {sample.DedicatedVideoUsedBytes / (1024 * 1024)} MB of {sample.DedicatedVideoTotalBytes / (1024 * 1024)} MB on {sample.GpuName}.");
+            }
+
             using var dummy = StartDummy(tempRoot);
             Check("dummy-started", dummy is not null && !dummy.HasExited, dummy is null ? "Could not start dummy process." : $"Dummy PID {dummy.Id}");
             if (dummy is null)
@@ -91,10 +103,16 @@ public static class SelfTest
             dummy.Refresh();
             Check("dummy-still-alive", !dummy.HasExited, "Suspended process stays in memory.");
             Check("resume-dummy", ProcessNative.TryResume(dummy.Id, out var resumeError), resumeError ?? "Resumed dummy process.");
+            Check("trim-dummy", MemoryNative.TryEmptyWorkingSet(dummy.Id, out var trimError), trimError ?? "Trimmed dummy working set.");
+            Thread.Sleep(200);
+            dummy.Refresh();
+            Check("dummy-alive-after-trim", !dummy.HasExited, "Dummy process stays alive after RAM trim.");
 
             var snapshots = new SnapshotStore(snapshotPath);
             var profiles = new ProfileStore(profilePath);
-            using var engine = new OptimizationEngine(profiles, snapshots) { EnableSafetyWatchdog = false };
+            var historyPath = Path.Combine(tempRoot, "history.json");
+            var history = new SessionHistoryStore(historyPath);
+            using var engine = new OptimizationEngine(profiles, snapshots, history) { EnableSafetyWatchdog = false };
 
             var isolated = engine.Profile;
             isolated.Allowlist.Clear();
@@ -135,6 +153,20 @@ public static class SelfTest
             Check("dummy-resumed", !dummy.HasExited, "Dummy process is still running after restore.");
             Check("snapshot-cleared", !snapshots.Exists, "Snapshot is cleared after restore.");
             Check("engine-idle", !engine.IsBoosted, "Engine left Game Mode.");
+            var sessions = history.Load();
+            var savedDummy = sessions.SelectMany(session => session.Suspended)
+                .Any(record => record.Name.Equals("OptimizerDummy.exe", StringComparison.OrdinalIgnoreCase));
+            Check("session-history", sessions.Count == 1 && savedDummy && sessions[0].EndedUtc is not null,
+                savedDummy ? "Suspended dummy was saved to session history." : "Session history did not keep the suspended dummy.");
+            var dummyRecord = sessions.SelectMany(session => session.Suspended)
+                .FirstOrDefault(record => record.Name.Equals("OptimizerDummy.exe", StringComparison.OrdinalIgnoreCase));
+            if (dummyRecord is not null)
+            {
+                ProcessIdentity.Enrich(dummyRecord);
+            }
+
+            Check("process-identity", dummyRecord is not null && !string.IsNullOrWhiteSpace(dummyRecord.Path) && !string.IsNullOrWhiteSpace(dummyRecord.WhatItIs),
+                dummyRecord is null ? "Dummy history record was missing." : $"{dummyRecord.WhatItIs} @ {dummyRecord.Location}");
 
             try
             {

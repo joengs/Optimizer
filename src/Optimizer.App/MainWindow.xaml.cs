@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private bool _settingsReady;
     private bool _modeBusy;
     private bool? _shownBoosted;
+    private int _shownSuspendedCount = -1;
 
     public MainWindow(OptimizationEngine engine, GameWatcher watcher, string startupMessage)
     {
@@ -33,17 +34,31 @@ public partial class MainWindow : Window
         ProtectedBox.ItemsSource = ProtectedProcessCatalog.Names.OrderBy(n => n).ToList();
         LoadProfileIntoUi();
 
-        _engine.StateChanged += (_, _) => Dispatcher.Invoke(RefreshDashboard);
-        _watcher.Changed += (_, _) => Dispatcher.Invoke(RefreshDashboard);
+        _engine.StateChanged += (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            RefreshDashboard();
+            if (SuspendedPage.Visibility == Visibility.Visible)
+            {
+                RefreshSuspendedList();
+            }
+        });
+        _watcher.Changed += (_, _) => Dispatcher.BeginInvoke(RefreshDashboard);
 
-        _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _refreshTimer.Tick += (_, _) => RefreshDashboard();
+        _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _refreshTimer.Tick += (_, _) =>
+        {
+            RefreshDashboard();
+            if (SuspendedPage.Visibility == Visibility.Visible)
+            {
+                RefreshSuspendedList();
+            }
+        };
         _refreshTimer.Start();
 
         _trayIcon = LoadTrayIcon();
         _tray = new Forms.NotifyIcon
         {
-            Text = "Windows Game Optimizer",
+            Text = "O7 Optimizer",
             Visible = true,
             Icon = _trayIcon
         };
@@ -60,6 +75,8 @@ public partial class MainWindow : Window
 
         RefreshDashboard();
         RefreshProcessGrid();
+        RefreshSuspendedList();
+        RefreshHistory();
         SourceInitialized += (_, _) =>
         {
             var handle = new WindowInteropHelper(this).Handle;
@@ -113,6 +130,7 @@ public partial class MainWindow : Window
             _engine.Restore();
         }
 
+        _metrics.Dispose();
         base.OnClosing(e);
     }
 
@@ -123,6 +141,16 @@ public partial class MainWindow : Window
     {
         ShowPage(ProcessesPage);
         RefreshProcessGrid();
+    }
+    private void ShowSuspended_Click(object sender, RoutedEventArgs e)
+    {
+        ShowPage(SuspendedPage);
+        RefreshSuspendedList();
+    }
+    private void ShowHistory_Click(object sender, RoutedEventArgs e)
+    {
+        ShowPage(HistoryPage);
+        RefreshHistory();
     }
     private void ShowSettings_Click(object sender, RoutedEventArgs e) => ShowPage(SettingsPage);
 
@@ -149,6 +177,8 @@ public partial class MainWindow : Window
                 NotesList.ItemsSource = result.Notes;
                 RefreshDashboard();
                 RefreshProcessGrid();
+                RefreshSuspendedList();
+                RefreshHistory();
             }
         }
         finally
@@ -159,6 +189,10 @@ public partial class MainWindow : Window
     }
 
     private void RefreshProcesses_Click(object sender, RoutedEventArgs e) => RefreshProcessGrid();
+    private void RefreshSuspended_Click(object sender, RoutedEventArgs e) => RefreshSuspendedList();
+    private void RefreshHistory_Click(object sender, RoutedEventArgs e) => RefreshHistory();
+
+    private void HistorySessionsBox_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e) => ShowSelectedHistorySession();
 
     private void AddAllowlist_Click(object sender, RoutedEventArgs e)
     {
@@ -247,9 +281,17 @@ public partial class MainWindow : Window
     {
         var sample = _metrics.Sample();
         CpuValue.Text = $"{sample.CpuPercent:0}%";
-        MemoryValue.Text = $"{sample.MemoryLoadPercent}%";
+        var ramUsed = sample.TotalMemoryBytes - sample.AvailableMemoryBytes;
+        MemoryValue.Text = $"{FormatGigabytes(ramUsed)} / {FormatGigabytes(sample.TotalMemoryBytes)} GB";
+        VramValue.Text = sample.DedicatedVideoTotalBytes == 0
+            ? "Unavailable"
+            : $"{FormatGigabytes(sample.DedicatedVideoUsedBytes)} / {FormatGigabytes(sample.DedicatedVideoTotalBytes)} GB";
         ModeValue.Text = _engine.IsBoosted ? "Game Mode" : "Idle";
         SuspendedValue.Text = _engine.SuspendedIds.Count.ToString();
+        if (_shownSuspendedCount != _engine.SuspendedIds.Count)
+        {
+            RefreshSuspendedList();
+        }
         ApplyModeVisual(_engine.IsBoosted);
         HeaderStatus.Text = _engine.IsBoosted
             ? $"Game Mode on{(_engine.ActiveGameName is null ? "" : " for " + _engine.ActiveGameName)}. Switch back to Idle when you are done."
@@ -257,7 +299,7 @@ public partial class MainWindow : Window
         SessionText.Text = _engine.IsBoosted
             ? "Background apps that are not allowlisted are suspended. Windows, audio, graphics, and your allowed apps stay running."
             : "Add the apps you want to keep, then switch to Game Mode. Everything else that is not required by Windows is suspended until Idle.";
-        _tray.Text = _engine.IsBoosted ? "Optimizer: Game Mode on" : "Optimizer: idle";
+        _tray.Text = _engine.IsBoosted ? "O7 Optimizer: Game Mode on" : "O7 Optimizer: idle";
 
     }
 
@@ -273,12 +315,61 @@ public partial class MainWindow : Window
             $"{rows.Count(r => r.Classification == ProcessClassification.Background)} background";
     }
 
+    private void RefreshSuspendedList()
+    {
+        var rows = _engine.GetSuspendedProcesses().Select(ProcessRow.From).ToList();
+        SuspendedGrid.ItemsSource = rows;
+        DashboardSuspendedList.ItemsSource = rows;
+        DashboardSuspendedEmpty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        DashboardSuspendedList.Visibility = rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        SuspendedSummary.Text = rows.Count == 0
+            ? "No processes are suspended. Switch to Game Mode to suspend background apps."
+            : $"{rows.Count} processes are suspended. They resume when you switch back to Idle.";
+        _shownSuspendedCount = rows.Count;
+    }
+
+    private void RefreshHistory()
+    {
+        var sessions = _engine.GetSessionHistory().ToList();
+        var selectedId = (HistorySessionsBox.SelectedItem as SuspendedSessionRecord)?.Id;
+        HistorySessionsBox.ItemsSource = sessions;
+        HistorySummary.Text = sessions.Count == 0
+            ? "No Game Mode sessions have been saved yet."
+            : $"{sessions.Count} saved Game Mode sessions. Select one to see the apps that were suspended.";
+        if (selectedId is Guid id)
+        {
+            HistorySessionsBox.SelectedItem = sessions.FirstOrDefault(session => session.Id == id);
+        }
+
+        if (HistorySessionsBox.SelectedItem is null && sessions.Count > 0)
+        {
+            HistorySessionsBox.SelectedIndex = 0;
+        }
+
+        ShowSelectedHistorySession();
+    }
+
+    private void ShowSelectedHistorySession()
+    {
+        if (HistorySessionsBox.SelectedItem is not SuspendedSessionRecord session)
+        {
+            HistoryGrid.ItemsSource = null;
+            HistorySessionTitle.Text = "Suspended apps";
+            return;
+        }
+
+        HistorySessionTitle.Text = session.DisplayName;
+        HistoryGrid.ItemsSource = session.Suspended;
+    }
+
     private void ShowPage(UIElement page)
     {
         DashboardPage.Visibility = Visibility.Collapsed;
         AllowlistPage.Visibility = Visibility.Collapsed;
         GamesPage.Visibility = Visibility.Collapsed;
         ProcessesPage.Visibility = Visibility.Collapsed;
+        SuspendedPage.Visibility = Visibility.Collapsed;
+        HistoryPage.Visibility = Visibility.Collapsed;
         SettingsPage.Visibility = Visibility.Collapsed;
         page.Visibility = Visibility.Visible;
     }
@@ -290,6 +381,8 @@ public partial class MainWindow : Window
         NotesList.ItemsSource = result.Notes;
         RefreshDashboard();
         RefreshProcessGrid();
+        RefreshSuspendedList();
+        RefreshHistory();
     }
 
     private void ApplyModeVisual(bool boosted)
@@ -310,7 +403,7 @@ public partial class MainWindow : Window
 
         ModeThumb.Background = boosted
             ? (System.Windows.Media.Brush)FindResource("AccentBrush")
-            : new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x2A, 0x38, 0x46));
+            : (System.Windows.Media.Brush)FindResource("IdleThumbBrush");
         ModeToggle.BorderBrush = boosted
             ? (System.Windows.Media.Brush)FindResource("AccentBrush")
             : (System.Windows.Media.Brush)FindResource("LineBrush");
@@ -320,7 +413,7 @@ public partial class MainWindow : Window
             ? (System.Windows.Media.Brush)FindResource("MutedBrush")
             : (System.Windows.Media.Brush)FindResource("TextBrush");
         ModeActiveLabel.Foreground = boosted
-            ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x08, 0x20, 0x16))
+            ? (System.Windows.Media.Brush)FindResource("TextBrush")
             : (System.Windows.Media.Brush)FindResource("MutedBrush");
 
         SetPulse(ModePulse, boosted);
@@ -331,8 +424,8 @@ public partial class MainWindow : Window
     {
         pulse.BeginAnimation(OpacityProperty, null);
         pulse.Fill = boosted
-            ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x3D, 0xDC, 0x97))
-            : new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x93, 0xA4, 0xB5));
+            ? (System.Windows.Media.Brush)pulse.FindResource("AccentBrush")
+            : (System.Windows.Media.Brush)pulse.FindResource("MutedBrush");
         pulse.Opacity = 1;
         if (!boosted)
         {
@@ -363,6 +456,8 @@ public partial class MainWindow : Window
         using var icon = new System.Drawing.Icon(bytes);
         return (System.Drawing.Icon)icon.Clone();
     }
+
+    private static string FormatGigabytes(ulong bytes) => $"{bytes / (1024d * 1024 * 1024):0.0}";
 
     private void RestoreFromTray()
     {

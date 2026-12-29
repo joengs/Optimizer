@@ -8,7 +8,7 @@ public static class ProcessPriorityNative
     {
         try
         {
-            Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.High;
+            Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.AboveNormal;
         }
         catch
         {

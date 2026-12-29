@@ -4,7 +4,16 @@ namespace Optimizer.Native;
 
 public static class PrivilegeHelper
 {
-    public static bool TryEnableDebugPrivilege()
+    public static bool TryEnableDebugPrivilege() => TryEnablePrivilege("SeDebugPrivilege");
+
+    public static bool TryEnableMemoryPrivileges()
+    {
+        var quota = TryEnablePrivilege("SeIncreaseQuotaPrivilege");
+        var profile = TryEnablePrivilege("SeProfileSingleProcessPrivilege");
+        return quota && profile;
+    }
+
+    public static bool TryEnablePrivilege(string privilegeName)
     {
         if (!NativeMethods.OpenProcessToken(
                 NativeMethods.GetCurrentProcess(),
@@ -16,7 +25,7 @@ public static class PrivilegeHelper
 
         try
         {
-            if (!NativeMethods.LookupPrivilegeValue(null, "SeDebugPrivilege", out var luid))
+            if (!NativeMethods.LookupPrivilegeValue(null, privilegeName, out var luid))
             {
                 return false;
             }

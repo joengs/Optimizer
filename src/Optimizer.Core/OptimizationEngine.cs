@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Optimizer.Core.Models;
 using Optimizer.Native;
 
@@ -7,6 +8,7 @@ public sealed class OptimizationEngine : IDisposable
 {
     private readonly ProfileStore _profiles;
     private readonly SnapshotStore _snapshots;
+    private readonly SessionHistoryStore _history;
     private readonly ProcessInspector _inspector = new();
     private readonly object _gate = new();
     private readonly System.Timers.Timer _guardTimer;
@@ -16,14 +18,16 @@ public sealed class OptimizationEngine : IDisposable
 
     public bool EnableSafetyWatchdog { get; set; } = true;
 
-    public OptimizationEngine(ProfileStore? profiles = null, SnapshotStore? snapshots = null)
+    public OptimizationEngine(ProfileStore? profiles = null, SnapshotStore? snapshots = null, SessionHistoryStore? history = null)
     {
         _profiles = profiles ?? new ProfileStore();
         _snapshots = snapshots ?? new SnapshotStore();
+        _history = history ?? new SessionHistoryStore();
         _profile = _profiles.Load();
-        _guardTimer = new System.Timers.Timer(1500) { AutoReset = true };
+        _guardTimer = new System.Timers.Timer(3000) { AutoReset = true };
         _guardTimer.Elapsed += (_, _) => GuardNewProcesses();
         PrivilegeHelper.TryEnableDebugPrivilege();
+        PrivilegeHelper.TryEnableMemoryPrivileges();
         ProcessPriorityNative.KeepCurrentProcessResponsive();
     }
 
@@ -64,6 +68,34 @@ public sealed class OptimizationEngine : IDisposable
         }
     }
 
+    public IReadOnlyList<LiveProcess> GetSuspendedProcesses()
+    {
+        List<SuspendedProcessRecord> records;
+        lock (_gate)
+        {
+            records = _active?.Suspended.ToList() ?? [];
+        }
+
+        if (records.Count == 0)
+        {
+            return [];
+        }
+
+        return records
+            .Select(record => new LiveProcess
+            {
+                Id = record.Id,
+                Name = record.Name,
+                Path = record.Path,
+                StartTimeUtc = record.StartTimeUtc,
+                WorkingSetBytes = ProcessNative.TryGetWorkingSet(record.Id),
+                Classification = ProcessClassification.Suspended
+            })
+            .OrderBy(process => process.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(process => process.Id)
+            .ToList();
+    }
+
     public void ReloadProfile()
     {
         lock (_gate)
@@ -98,6 +130,7 @@ public sealed class OptimizationEngine : IDisposable
         lock (_gate)
         {
             _active = leftover;
+            _history.SaveFromSnapshot(leftover);
         }
 
         var result = Restore();
@@ -113,6 +146,8 @@ public sealed class OptimizationEngine : IDisposable
 
     public BoostResult Boost(AllowlistEntry? game = null)
     {
+        BoostResult result;
+        var notify = false;
         lock (_gate)
         {
             if (_active is not null)
@@ -137,14 +172,16 @@ public sealed class OptimizationEngine : IDisposable
                 BoostGameProcesses(snapshot, notes);
                 PauseServices(snapshot, notes);
                 SuspendBackground(snapshot, notes);
+                CleanMemoryLocked(notes);
                 _snapshots.Save(snapshot);
+                _history.SaveFromSnapshot(snapshot);
                 _guardTimer.Start();
                 if (EnableSafetyWatchdog)
                 {
                     WatchdogLauncher.StartForCurrentProcess();
                 }
-                StateChanged?.Invoke(this, EventArgs.Empty);
-                return new BoostResult
+
+                result = new BoostResult
                 {
                     Success = true,
                     Message = $"Game Mode on. Suspended {snapshot.Suspended.Count} background processes.",
@@ -156,30 +193,56 @@ public sealed class OptimizationEngine : IDisposable
             {
                 notes.Add(ex.Message);
                 RestoreLocked(notes);
-                return new BoostResult
+                result = new BoostResult
                 {
                     Success = false,
                     Message = "Boost failed and the PC was restored.",
                     Notes = notes
                 };
             }
+
+            notify = true;
         }
+
+        if (notify)
+        {
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        return result;
     }
 
     public BoostResult Restore()
     {
+        BoostResult result;
         lock (_gate)
         {
             var notes = new List<string>();
             var restored = RestoreLocked(notes);
-            StateChanged?.Invoke(this, EventArgs.Empty);
-            return new BoostResult
+            result = new BoostResult
             {
                 Success = restored,
                 Message = restored ? "Restored background apps, services, and power plan." : "Restore finished with some errors.",
                 Notes = notes
             };
         }
+
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return result;
+    }
+
+    public IReadOnlyList<SuspendedSessionRecord> GetSessionHistory()
+    {
+        var sessions = _history.Load();
+        foreach (var session in sessions)
+        {
+            foreach (var record in session.Suspended)
+            {
+                ProcessIdentity.Enrich(record);
+            }
+        }
+
+        return sessions;
     }
 
     public IReadOnlyList<LiveProcess> GetLiveProcesses()
@@ -195,21 +258,14 @@ public sealed class OptimizationEngine : IDisposable
         return _inspector.Enumerate(profile, suspended);
     }
 
-    public AllowlistEntry? FindRunningGame()
+    public AllowlistEntry? FindRunningGame() => FindRunningGames().FirstOrDefault();
+
+    public IReadOnlyList<AllowlistEntry> FindRunningGames()
     {
         OptimizerProfile profile;
         lock (_gate) profile = _profile;
 
-        foreach (var process in ProcessNative.EnumerateProcesses())
-        {
-            var match = profile.Games.FirstOrDefault(game => ProfileStore.Matches(game, process.Name, process.Path));
-            if (match is not null)
-            {
-                return match;
-            }
-        }
-
-        return null;
+        return profile.Games.Where(IsGameRunning).ToList();
     }
 
     public void Dispose()
@@ -234,16 +290,87 @@ public sealed class OptimizationEngine : IDisposable
             }
 
             var notes = new List<string>();
-            SuspendBackground(_active, notes);
+            var added = SuspendBackground(_active, notes);
+            if (added == 0)
+            {
+                return;
+            }
+
             if (notes.Count > 0)
             {
                 _active.Notes.AddRange(notes);
             }
 
             _snapshots.Save(_active);
+            _history.SaveFromSnapshot(_active);
         }
 
         StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void CleanMemoryLocked(List<string> notes)
+    {
+        PrivilegeHelper.TryEnableMemoryPrivileges();
+        var before = MemoryNative.GetAvailablePhysicalBytes();
+        var processes = ProcessNative.EnumerateProcesses();
+        var visibleWindowPids = ProcessNative.GetPidsWithVisibleWindows();
+        var suspended = _active?.Suspended.Select(record => record.Id).ToHashSet() ?? [];
+        var trimmed = 0;
+        var skipped = 0;
+
+        foreach (var process in processes)
+        {
+            if (process.Id == Environment.ProcessId)
+            {
+                continue;
+            }
+
+            var shouldTrim = suspended.Contains(process.Id) ||
+                             _inspector.ShouldSuspend(process, _profile, visibleWindowPids, processes);
+            if (!shouldTrim)
+            {
+                continue;
+            }
+
+            if (MemoryNative.TryEmptyWorkingSet(process.Id, out _))
+            {
+                trimmed++;
+            }
+            else
+            {
+                skipped++;
+            }
+        }
+
+        var standby = MemoryNative.TryPurgeStandbyList(out var standbyError);
+        var after = MemoryNative.GetAvailablePhysicalBytes();
+        GpuMemorySample gpu;
+        using (var reader = new GpuMemoryNative())
+        {
+            gpu = reader.Sample();
+        }
+
+        notes.Add($"Trimmed RAM for {trimmed} background processes. Available RAM {FormatBytes(before)} -> {FormatBytes(after)}.");
+        notes.Add(standby
+            ? "Purged standby memory."
+            : standbyError ?? "Could not purge standby memory.");
+        notes.Add(gpu.DedicatedTotalBytes == 0
+            ? "Dedicated VRAM usage is unavailable."
+            : $"Dedicated VRAM in use: {FormatBytes(gpu.DedicatedUsedBytes)} of {FormatBytes(gpu.DedicatedTotalBytes)} on {gpu.AdapterName}. Background GPU apps stay suspended in Game Mode; Windows does not let another process empty their video memory.");
+        if (skipped > 0)
+        {
+            notes.Add($"Could not trim {skipped} processes.");
+        }
+    }
+
+    private static string FormatBytes(ulong bytes)
+    {
+        if (bytes >= 1024UL * 1024 * 1024)
+        {
+            return $"{bytes / (1024d * 1024 * 1024):0.0} GB";
+        }
+
+        return $"{bytes / (1024d * 1024):0} MB";
     }
 
     private void ApplyPowerPlan(List<string> notes)
@@ -317,12 +444,12 @@ public sealed class OptimizationEngine : IDisposable
         }
     }
 
-    private void SuspendBackground(BoostSnapshot snapshot, List<string> notes)
+    private int SuspendBackground(BoostSnapshot snapshot, List<string> notes)
     {
         var already = snapshot.Suspended.Select(s => s.Id).ToHashSet();
         var visibleWindowPids = ProcessNative.GetPidsWithVisibleWindows();
         var processes = ProcessNative.EnumerateProcesses();
-        var skipped = 0;
+        var added = 0;
         foreach (var process in processes)
         {
             if (already.Contains(process.Id))
@@ -332,29 +459,30 @@ public sealed class OptimizationEngine : IDisposable
 
             if (!_inspector.ShouldSuspend(process, _profile, visibleWindowPids, processes))
             {
-                skipped++;
                 continue;
             }
 
             if (ProcessNative.TrySuspend(process.Id, out var error))
             {
-                snapshot.Suspended.Add(new SuspendedProcessRecord
+                var record = new SuspendedProcessRecord
                 {
                     Id = process.Id,
                     Name = process.Name,
+                    Path = process.Path,
                     StartTimeUtc = process.StartTimeUtc
-                });
+                };
+                ProcessIdentity.Enrich(record);
+                snapshot.Suspended.Add(record);
                 already.Add(process.Id);
+                added++;
             }
-            else
+            else if (!string.IsNullOrWhiteSpace(error) && notes.Count < 40)
             {
-                skipped++;
-                if (!string.IsNullOrWhiteSpace(error) && notes.Count < 40)
-                {
-                    notes.Add($"Skipped {process.Name} ({process.Id}): {error}");
-                }
+                notes.Add($"Skipped {process.Name} ({process.Id}): {error}");
             }
         }
+
+        return added;
     }
 
     private void ResumeNewlyAllowedLocked()
@@ -387,6 +515,7 @@ public sealed class OptimizationEngine : IDisposable
 
         _active.Suspended = remaining;
         _snapshots.Save(_active);
+        _history.SaveFromSnapshot(_active);
     }
 
     private bool RestoreLocked(List<string> notes)
@@ -442,22 +571,49 @@ public sealed class OptimizationEngine : IDisposable
             }
         }
 
+        _history.SaveFromSnapshot(snapshot, DateTime.UtcNow);
         _active = null;
         _snapshots.Clear();
         return ok;
     }
 
-    private static string? DetectRunningGameName(OptimizerProfile profile)
+    private static string? DetectRunningGameName(OptimizerProfile profile) =>
+        profile.Games.FirstOrDefault(IsGameRunning)?.DisplayName;
+
+    private static bool IsGameRunning(AllowlistEntry game)
     {
-        foreach (var process in ProcessNative.EnumerateProcesses())
+        var name = Path.GetFileNameWithoutExtension(ProtectedProcessCatalog.NormalizeName(game.ExeName));
+        Process[] processes;
+        try
         {
-            var match = profile.Games.FirstOrDefault(game => ProfileStore.Matches(game, process.Name, process.Path));
-            if (match is not null)
-            {
-                return match.DisplayName;
-            }
+            processes = Process.GetProcessesByName(name);
+        }
+        catch
+        {
+            return false;
         }
 
-        return null;
+        try
+        {
+            foreach (var process in processes)
+            {
+                var processName = process.ProcessName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                    ? process.ProcessName
+                    : process.ProcessName + ".exe";
+                if (ProfileStore.Matches(game, processName, ProcessNative.TryGetProcessPath(process.Id)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        finally
+        {
+            foreach (var process in processes)
+            {
+                process.Dispose();
+            }
+        }
     }
 }

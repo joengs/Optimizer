@@ -75,6 +75,19 @@ public static class ProcessNative
         }
     }
 
+    public static long TryGetWorkingSet(int processId)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(processId);
+            return process.WorkingSet64;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
     public static string? TryGetProcessPath(int processId)
     {
         var handle = NativeMethods.OpenProcess(NativeMethods.ProcessQueryLimitedInformation, false, processId);
