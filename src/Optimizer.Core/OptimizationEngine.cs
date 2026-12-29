@@ -113,6 +113,8 @@ public sealed class OptimizationEngine : IDisposable
             if (_active is not null)
             {
                 ResumeNewlyAllowedLocked();
+                ApplyGameCpuMasks(_active, _active.Notes);
+                _snapshots.Save(_active);
             }
         }
 
@@ -291,7 +293,8 @@ public sealed class OptimizationEngine : IDisposable
 
             var notes = new List<string>();
             var added = SuspendBackground(_active, notes);
-            if (added == 0)
+            var affinityAdded = ApplyGameCpuMasks(_active, notes);
+            if (added == 0 && affinityAdded == 0)
             {
                 return;
             }
@@ -409,6 +412,105 @@ public sealed class OptimizationEngine : IDisposable
             // Leave game priority unchanged. High priority can starve mouse and keyboard input.
             notes.Add($"Left {process.Name} at its current priority so input stays responsive.");
         }
+
+        ApplyGameCpuMasks(snapshot, notes);
+    }
+
+    private int ApplyGameCpuMasks(BoostSnapshot snapshot, List<string> notes)
+    {
+        if (!GameCpuPolicy.AnyEnabled(_profile))
+        {
+            return 0;
+        }
+
+        var topology = CpuTopologyNative.Read();
+        var already = snapshot.Affinities.Select(record => record.Id).ToHashSet();
+        var added = 0;
+        var described = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var process in ProcessNative.EnumerateProcesses())
+        {
+            if (!_inspector.IsGameCpuTarget(process, _profile))
+            {
+                continue;
+            }
+
+            if (already.Contains(process.Id) && ProcessNative.TryGetAffinityMask(process.Id, out var currentMask))
+            {
+                var existingGame = GameCpuPolicy.FindGame(process, _profile);
+                var existingChoice = GameCpuPolicy.Resolve(_profile, existingGame);
+                var existingTarget = existingChoice.AnyEnabled
+                    ? topology.BuildGameMask(existingChoice.PhysicalCoresOnly, existingChoice.OneCcdOnly)
+                    : topology.AllProcessorsMask;
+                if (currentMask == existingTarget || existingTarget == 0)
+                {
+                    continue;
+                }
+            }
+
+            var game = GameCpuPolicy.FindGame(process, _profile);
+            var choice = GameCpuPolicy.Resolve(_profile, game);
+            if (!choice.AnyEnabled)
+            {
+                continue;
+            }
+
+            var mask = topology.BuildGameMask(choice.PhysicalCoresOnly, choice.OneCcdOnly);
+            if (mask == 0 || mask == topology.AllProcessorsMask)
+            {
+                continue;
+            }
+
+            if (!ProcessNative.TryGetAffinityMask(process.Id, out var previous))
+            {
+                previous = topology.AllProcessorsMask;
+            }
+
+            if (ProcessNative.TrySetAffinityMask(process.Id, mask, out var error))
+            {
+                if (!already.Contains(process.Id))
+                {
+                    snapshot.Affinities.Add(new AffinityRecord
+                    {
+                        Id = process.Id,
+                        Name = process.Name,
+                        StartTimeUtc = process.StartTimeUtc,
+                        Mask = previous
+                    });
+                    already.Add(process.Id);
+                }
+
+                added++;
+                described.Add(DescribeCpuMask(choice, topology, mask, game?.DisplayName ?? process.Name));
+            }
+            else if (notes.Count < 40)
+            {
+                notes.Add($"Could not limit {process.Name} ({process.Id}) to the selected CPU cores: {error}. If the game uses anti-cheat, restart it after Game Mode is on.");
+            }
+        }
+
+        foreach (var description in described)
+        {
+            notes.Add(description);
+        }
+
+        return added;
+    }
+
+    private static string DescribeCpuMask(GameCpuChoice choice, CpuTopology topology, ulong mask, string target)
+    {
+        var parts = new List<string>();
+        if (choice.PhysicalCoresOnly && topology.HasSmt)
+        {
+            parts.Add("physical cores only");
+        }
+
+        if (choice.OneCcdOnly && topology.CacheGroupCount > 1)
+        {
+            parts.Add("one CCD");
+        }
+
+        var mode = parts.Count == 0 ? "selected cores" : string.Join(" and ", parts);
+        return $"Limited {target} to {mode} (mask 0x{mask:X}).";
     }
 
     private void PauseServices(BoostSnapshot snapshot, List<string> notes)
@@ -551,6 +653,21 @@ public sealed class OptimizationEngine : IDisposable
             }
 
             ProcessNative.TrySetPriorityClass(priority.Id, priority.PriorityClass, out _);
+        }
+
+        foreach (var affinity in snapshot.Affinities)
+        {
+            if (!ProcessNative.ProcessMatches(affinity.Id, affinity.Name, affinity.StartTimeUtc))
+            {
+                continue;
+            }
+
+            ProcessNative.TryClearCpuSets(affinity.Id);
+            if (!ProcessNative.TrySetAffinityMask(affinity.Id, affinity.Mask, out var error))
+            {
+                ok = false;
+                notes.Add($"Could not restore CPU affinity for {affinity.Name} ({affinity.Id}): {error}");
+            }
         }
 
         foreach (var service in snapshot.Services.Where(s => s.WasRunning))

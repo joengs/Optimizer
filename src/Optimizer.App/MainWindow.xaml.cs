@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     private readonly Forms.NotifyIcon _tray;
     private readonly System.Drawing.Icon _trayIcon;
     private bool _settingsReady;
+    private bool _gameCpuReady;
     private bool _modeBusy;
     private bool? _shownBoosted;
     private int _shownSuspendedCount = -1;
@@ -252,7 +253,90 @@ public partial class MainWindow : Window
         profile.Settings.RestoreWhenGameExits = RestoreOnExitBox.IsChecked == true;
         profile.Settings.PauseSearch = PauseSearchBox.IsChecked == true;
         profile.Settings.PauseSysMain = PauseSysMainBox.IsChecked == true;
+        profile.Settings.PhysicalCoresOnly = PhysicalCoresBox.IsChecked == true;
+        profile.Settings.OneCcdOnly = OneCcdBox.IsChecked == true;
+        var startWithWindows = StartWithWindowsBox.IsChecked == true;
+        if (profile.Settings.StartWithWindows != startWithWindows)
+        {
+            if (!StartupTask.TrySetEnabled(startWithWindows, out var startupError))
+            {
+                _settingsReady = false;
+                StartWithWindowsBox.IsChecked = profile.Settings.StartWithWindows;
+                _settingsReady = true;
+                HeaderStatus.Text = startupError ?? "Could not update the Windows startup setting.";
+                return;
+            }
+
+            profile.Settings.StartWithWindows = startWithWindows;
+        }
+
         _engine.SaveProfile(profile);
+    }
+
+    private void GamesBox_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e) => ShowSelectedGameCpuSettings();
+
+    private void GameCpuOverrideChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (!_gameCpuReady || GamesBox.SelectedItem is not AllowlistEntry selected)
+        {
+            return;
+        }
+
+        var profile = _engine.Profile;
+        var game = profile.Games.FirstOrDefault(item => item.ExeName.Equals(selected.ExeName, StringComparison.OrdinalIgnoreCase));
+        if (game is null)
+        {
+            return;
+        }
+
+        game.PhysicalCoresOnly = ReadOverride(GamePhysicalCoresBox);
+        game.OneCcdOnly = ReadOverride(GameOneCcdBox);
+        _engine.SaveProfile(profile);
+        ShowSelectedGameCpuSettings();
+    }
+
+    private void ShowSelectedGameCpuSettings()
+    {
+        _gameCpuReady = false;
+        if (GamesBox.SelectedItem is not AllowlistEntry selected)
+        {
+            GameCpuTitle.Text = "Game CPU settings";
+            GameCpuHint.Text = "Select a game to override the general physical-cores and one-CCD settings.";
+            GamePhysicalCoresBox.IsEnabled = false;
+            GameOneCcdBox.IsEnabled = false;
+            GamePhysicalCoresBox.SelectedIndex = 0;
+            GameOneCcdBox.SelectedIndex = 0;
+            _gameCpuReady = true;
+            return;
+        }
+
+        var profile = _engine.Profile;
+        var game = profile.Games.FirstOrDefault(item => item.ExeName.Equals(selected.ExeName, StringComparison.OrdinalIgnoreCase)) ?? selected;
+        GameCpuTitle.Text = game.DisplayName;
+        GameCpuHint.Text = "Use general setting follows the Settings page. On or Off overrides that choice for this game only.";
+        GamePhysicalCoresBox.IsEnabled = true;
+        GameOneCcdBox.IsEnabled = true;
+        GamePhysicalCoresBox.SelectedIndex = OverrideIndex(game.PhysicalCoresOnly);
+        GameOneCcdBox.SelectedIndex = OverrideIndex(game.OneCcdOnly);
+        _gameCpuReady = true;
+    }
+
+    private static int OverrideIndex(bool? value) => value switch
+    {
+        true => 1,
+        false => 2,
+        _ => 0
+    };
+
+    private static bool? ReadOverride(System.Windows.Controls.ComboBox box)
+    {
+        var tag = (box.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Tag as string;
+        return tag switch
+        {
+            "on" => true,
+            "off" => false,
+            _ => null
+        };
     }
 
     private AllowlistEntry? PickEntry()
@@ -266,14 +350,25 @@ public partial class MainWindow : Window
         var profile = _engine.Profile;
         AllowlistBox.ItemsSource = null;
         AllowlistBox.ItemsSource = profile.Allowlist.OrderBy(a => a.DisplayName).ToList();
+        var selectedGame = (GamesBox.SelectedItem as AllowlistEntry)?.ExeName;
+        var games = profile.Games.OrderBy(a => a.DisplayName).ToList();
         GamesBox.ItemsSource = null;
-        GamesBox.ItemsSource = profile.Games.OrderBy(a => a.DisplayName).ToList();
+        GamesBox.ItemsSource = games;
+        if (!string.IsNullOrWhiteSpace(selectedGame))
+        {
+            GamesBox.SelectedItem = games.FirstOrDefault(game => game.ExeName.Equals(selectedGame, StringComparison.OrdinalIgnoreCase));
+        }
+
+        ShowSelectedGameCpuSettings();
 
         _settingsReady = false;
         AutoBoostBox.IsChecked = profile.Settings.AutoBoost;
         RestoreOnExitBox.IsChecked = profile.Settings.RestoreWhenGameExits;
         PauseSearchBox.IsChecked = profile.Settings.PauseSearch;
         PauseSysMainBox.IsChecked = profile.Settings.PauseSysMain;
+        PhysicalCoresBox.IsChecked = profile.Settings.PhysicalCoresOnly;
+        OneCcdBox.IsChecked = profile.Settings.OneCcdOnly;
+        StartWithWindowsBox.IsChecked = profile.Settings.StartWithWindows || StartupTask.IsEnabled();
         _settingsReady = true;
     }
 

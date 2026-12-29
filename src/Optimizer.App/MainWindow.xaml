@@ -172,10 +172,36 @@
                         </StackPanel>
                         <StackPanel>
                             <TextBlock Text="Games" FontSize="20" FontWeight="SemiBold" />
-                            <TextBlock Style="{StaticResource MutedText}" Text="When auto Game Mode is on, it starts as soon as one of these processes is running." />
+                            <TextBlock Style="{StaticResource MutedText}" Text="When auto Game Mode is on, it starts as soon as one of these processes is running. Select a game to override the general CPU settings." />
                         </StackPanel>
                     </DockPanel>
-                    <ListBox x:Name="GamesBox" DisplayMemberPath="DisplayName" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="16" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <ListBox x:Name="GamesBox" DisplayMemberPath="DisplayName" SelectionChanged="GamesBox_SelectionChanged" />
+                        <Border Grid.Column="2" Background="{StaticResource PanelBrush}" CornerRadius="8" Padding="14">
+                            <StackPanel>
+                                <TextBlock x:Name="GameCpuTitle" Text="Game CPU settings" FontWeight="SemiBold" Margin="0,0,0,8" />
+                                <TextBlock x:Name="GameCpuHint" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,12"
+                                           Text="Select a game to override the general physical-cores and one-CCD settings." />
+                                <TextBlock Text="Physical cores only" FontWeight="SemiBold" Margin="0,0,0,6" />
+                                <ComboBox x:Name="GamePhysicalCoresBox" IsEnabled="False" SelectionChanged="GameCpuOverrideChanged">
+                                    <ComboBoxItem Content="Use general setting" Tag="inherit" />
+                                    <ComboBoxItem Content="On" Tag="on" />
+                                    <ComboBoxItem Content="Off" Tag="off" />
+                                </ComboBox>
+                                <TextBlock Text="One CCD" FontWeight="SemiBold" Margin="0,0,0,6" />
+                                <ComboBox x:Name="GameOneCcdBox" IsEnabled="False" SelectionChanged="GameCpuOverrideChanged">
+                                    <ComboBoxItem Content="Use general setting" Tag="inherit" />
+                                    <ComboBoxItem Content="On" Tag="on" />
+                                    <ComboBoxItem Content="Off" Tag="off" />
+                                </ComboBox>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
                 </DockPanel>
             </Grid>
 
@@ -266,8 +292,15 @@
                             <CheckBox x:Name="RestoreOnExitBox" Content="Switch back to Idle when the game exits" Checked="SettingsChanged" Unchecked="SettingsChanged" />
                             <CheckBox x:Name="PauseSearchBox" Content="Pause Windows Search in Game Mode" Checked="SettingsChanged" Unchecked="SettingsChanged" />
                             <CheckBox x:Name="PauseSysMainBox" Content="Pause SysMain in Game Mode" Checked="SettingsChanged" Unchecked="SettingsChanged" />
+                            <CheckBox x:Name="PhysicalCoresBox" Content="Use physical CPU cores only in Game Mode" Checked="SettingsChanged" Unchecked="SettingsChanged" />
+                            <CheckBox x:Name="OneCcdBox" Content="Keep the game on one CCD in Game Mode" Checked="SettingsChanged" Unchecked="SettingsChanged" />
+                            <CheckBox x:Name="StartWithWindowsBox" Content="Start O7 Optimizer when Windows starts" Checked="SettingsChanged" Unchecked="SettingsChanged" />
+                            <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"
+                                       Text="CPU core limits are optional and apply to listed games, launchers, and helpers in the game folder. Physical cores only is a software stand-in for turning SMT off. One CCD keeps the game on a single chiplet. Each game can override these general settings on the Games page. Windows cannot disable SMT itself; that stays a BIOS setting. A game with anti-cheat may need a restart after enabling these." />
                             <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"
                                        Text="Game Mode also trims RAM from suspended apps and clears standby memory. Video memory is freed by suspending background GPU apps. Windows cannot empty another app's VRAM directly." />
+                            <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"
+                                       Text="Start with Windows launches O7 Optimizer minimized to the tray after you sign in. It uses an elevated startup task so Windows does not need a separate UAC prompt every time." />
                             <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"
                                        Text="Minimize to keep Game Mode running from the tray. Closing the window switches back to Idle. If the app is killed in Task Manager, a watchdog switches back to Idle. Ctrl+Shift+F12 also switches back to Idle." />
                         </StackPanel>

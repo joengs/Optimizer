@@ -9,3 +9,6 @@ obj/
 [Rr]elease/
 artifacts/
 *.log
+dist/
+src/Optimizer.Setup/payload.zip
+src/Optimizer.Setup/Uninstall-O7Optimizer.ps1

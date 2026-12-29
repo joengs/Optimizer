@@ -5,6 +5,8 @@ public sealed class AllowlistEntry
     public string ExeName { get; set; } = "";
     public string? FullPath { get; set; }
     public string DisplayName { get; set; } = "";
+    public bool? PhysicalCoresOnly { get; set; }
+    public bool? OneCcdOnly { get; set; }
 
     public override string ToString() => string.IsNullOrWhiteSpace(DisplayName) ? ExeName : DisplayName;
 

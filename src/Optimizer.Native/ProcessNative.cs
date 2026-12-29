@@ -123,6 +123,141 @@ public static class ProcessNative
         return TryNtProcess(processId, NativeMethods.NtResumeProcess, out error);
     }
 
+    public static bool TryGetAffinityMask(int processId, out ulong mask)
+    {
+        mask = 0;
+        var handle = NativeMethods.OpenProcess(
+            NativeMethods.ProcessQueryInformation | NativeMethods.ProcessQueryLimitedInformation,
+            false,
+            processId);
+        if (handle == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (!NativeMethods.GetProcessAffinityMask(handle, out var processMask, out _))
+            {
+                return false;
+            }
+
+            mask = processMask.ToUInt64();
+            return mask != 0;
+        }
+        finally
+        {
+            NativeMethods.CloseHandle(handle);
+        }
+    }
+
+    public static bool TrySetAffinityMask(int processId, ulong mask, out string? error)
+    {
+        error = null;
+        if (mask == 0)
+        {
+            error = "Affinity mask is empty.";
+            return false;
+        }
+
+        var handle = NativeMethods.OpenProcess(
+            NativeMethods.ProcessSetInformation | NativeMethods.ProcessQueryInformation | NativeMethods.ProcessQueryLimitedInformation | NativeMethods.ProcessSetLimitedInformation,
+            false,
+            processId);
+        if (handle == IntPtr.Zero)
+        {
+            error = $"OpenProcess failed ({Marshal.GetLastWin32Error()}).";
+            return false;
+        }
+
+        try
+        {
+            if (NativeMethods.SetProcessAffinityMask(handle, new UIntPtr(mask)) && AffinityMatches(processId, mask))
+            {
+                return true;
+            }
+
+            var affinityError = Marshal.GetLastWin32Error();
+            if (TrySetThreadAffinity(processId, mask) && AffinityMatches(processId, mask))
+            {
+                return true;
+            }
+
+            var cpuSetIds = CpuTopologyNative.Read().GetCpuSetIds(mask);
+            if (cpuSetIds.Length > 0 && NativeMethods.SetProcessDefaultCpuSets(handle, cpuSetIds, (uint)cpuSetIds.Length) && AffinityMatches(processId, mask))
+            {
+                return true;
+            }
+
+            error = $"Could not set CPU affinity ({affinityError}).";
+            return false;
+        }
+        finally
+        {
+            NativeMethods.CloseHandle(handle);
+        }
+    }
+
+    private static bool AffinityMatches(int processId, ulong mask) =>
+        TryGetAffinityMask(processId, out var actual) && actual == mask;
+
+    private static bool TrySetThreadAffinity(int processId, ulong mask)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(processId);
+            var changed = false;
+            foreach (ProcessThread thread in process.Threads)
+            {
+                var handle = NativeMethods.OpenThread(NativeMethods.ThreadSetInformation | NativeMethods.ThreadQueryInformation, false, thread.Id);
+                if (handle == IntPtr.Zero)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var previous = NativeMethods.SetThreadAffinityMask(handle, new UIntPtr(mask));
+                    if (previous != UIntPtr.Zero)
+                    {
+                        changed = true;
+                    }
+                }
+                finally
+                {
+                    NativeMethods.CloseHandle(handle);
+                }
+            }
+
+            return changed;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool TryClearCpuSets(int processId)
+    {
+        var handle = NativeMethods.OpenProcess(
+            NativeMethods.ProcessSetLimitedInformation | NativeMethods.ProcessQueryLimitedInformation,
+            false,
+            processId);
+        if (handle == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        try
+        {
+            return NativeMethods.SetProcessDefaultCpuSets(handle, null, 0);
+        }
+        finally
+        {
+            NativeMethods.CloseHandle(handle);
+        }
+    }
+
     public static bool TryGetPriorityClass(int processId, out uint priorityClass)
     {
         priorityClass = 0;

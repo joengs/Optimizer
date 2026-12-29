@@ -1,30 +1,61 @@
-# O7 Optimizer
+<p align="center">
+  <img src="src/Optimizer.App/Assets/o7-icon.png" width="96" alt="O7 Optimizer">
+</p>
 
-O7 Optimizer keeps a list of apps you want running, plus locked Windows essentials, then suspends other background processes so a game can use more of the CPU. Suspended apps stay in memory and resume when you restore.
+<h1 align="center">O7 Optimizer</h1>
+
+<p align="center">
+  Keep the apps you care about running, then give a game more of the PC.
+</p>
+
+<p align="center">
+  <a href="https://github.com/joengs/Optimizer/releases/latest"><strong>Download the latest installer</strong></a>
+</p>
+
+O7 Optimizer is a Windows app that keeps your allowlist and locked Windows essentials running, then suspends other background processes so a game can use more CPU and RAM. Suspended apps stay in memory and resume when you switch back to Idle.
 
 Windows cannot run only a game. Core processes such as `csrss.exe`, `lsass.exe`, and `svchost.exe` are never suspended.
 
+## Download
+
+1. Open the [latest release](https://github.com/joengs/Optimizer/releases/latest).
+2. Download `O7OptimizerSetup.zip` or `O7OptimizerSetup.exe`.
+3. If you downloaded the zip, extract it.
+4. Run `O7OptimizerSetup.exe` and approve the administrator prompt.
+
+The installer is self-contained. The other PC does not need the .NET SDK.
+
+Windows SmartScreen may warn because the installer is not code-signed. Choose **More info**, then **Run anyway**, if you trust this download.
+
+## Install
+
+Setup installs O7 Optimizer to `C:\Program Files\O7 Optimizer` and adds a Start menu shortcut.
+
+On the setup screen you can also:
+
+- Create a desktop shortcut
+- Turn on **Start O7 Optimizer when Windows starts**
+
+That startup option launches the app minimized to the tray after you sign in. You can change it later in **Settings**.
+
+Uninstall from Windows Settings, or run `Uninstall-O7Optimizer.ps1` from the install folder. Your allowlist and settings in AppData are left in place.
+
 ## Requirements
 
-- Windows 10/11
-- .NET 8 SDK to build
-- Administrator rights (the app requests elevation)
-
-## Build and run
-
-```powershell
-dotnet build Optimizer.sln
-dotnet run --project src/Optimizer.App/Optimizer.App.csproj
-```
-
-The first launch asks for administrator approval.
+- Windows 10 or Windows 11
+- Administrator rights (the app and installer request elevation)
+- .NET 8 SDK only if you want to build from source
 
 ## Use
 
 1. Open **Allowlist** and add apps that should keep running, such as Steam, Discord, or a launcher.
 2. Open **Games** and add the game executables that should trigger auto-boost.
-3. Add every app you still need, then switch to **Game Mode**. Auto Game Mode is off by default. Game Mode also trims RAM from background apps.
-4. Press **Restore** from the window or the tray icon when you are done. If the mouse stops responding, press **Ctrl+Shift+F12**.
+3. Add every app you still need, then switch to **Game Mode**. Auto Game Mode is off by default.
+4. Switch back to **Idle** from the window or the tray icon when you are done.
+
+If the mouse or keyboard stops responding, press **Ctrl+Shift+F12**.
+
+## Game Mode
 
 Game Mode:
 
@@ -32,19 +63,32 @@ Game Mode:
 - Switches to a high-performance power plan
 - Leaves game priority unchanged so mouse and keyboard input stay responsive
 - Optionally pauses Windows Search and SysMain
+- Optionally keeps listed games, launchers, and game-folder helpers on physical CPU cores only, one CCD, or both
+- Lets each game override those general CPU settings
 - Trims RAM from suspended background apps and clears standby memory
-- Shows dedicated VRAM use. Suspending background GPU apps is how video memory is freed; Windows cannot empty another app's VRAM directly
+- Shows dedicated VRAM use
 - Watches for new background processes and suspends those too
 - Saves each Game Mode session and the apps that were suspended, viewable on the History page
-- Never suspends apps that currently have a visible window
-- Never suspends the Windows audio engine, shell input hosts, Xbox input, or device software for keyboard, mouse, camera, Tobii, and ASUS hotkeys
-- Does not auto-boost a game that was already running when the optimizer opened
 
-If the app crashes or is ended in Task Manager during Game Mode, a watchdog process restores the PC. A scheduled task named `WindowsGameOptimizerRestore` also checks once a minute in case both processes are gone. You can restore immediately with:
+Game Mode also keeps these running:
 
-```powershell
-.\src\Optimizer.App\bin\Debug\net8.0-windows\Optimizer.exe --restore
-```
+- Apps that currently have a visible window
+- The Windows audio engine, shell input hosts, and Xbox input
+- Device software for keyboard, mouse, camera, Tobii, and ASUS hotkeys
+
+Windows cannot disable SMT itself. Physical cores only is a software stand-in for that. A game with anti-cheat may need a restart after enabling the CPU limits. Windows also cannot empty another app's VRAM directly; suspending background GPU apps is how video memory is freed.
+
+## Settings
+
+- Switch to Game Mode when a listed game starts
+- Switch back to Idle when the game exits
+- Pause Windows Search in Game Mode
+- Pause SysMain in Game Mode
+- Use physical CPU cores only in Game Mode
+- Keep the game on one CCD in Game Mode
+- Start O7 Optimizer when Windows starts
+
+Minimize the window to keep Game Mode running from the tray. Closing the window switches back to Idle.
 
 ## Safety
 
@@ -54,7 +98,31 @@ If the app crashes or is ended in Task Manager during Game Mode, a watchdog proc
 - The default action is suspend, not terminate
 - Closing or exiting the app restores the previous state
 - The optimizer runs at High priority so Restore and the emergency hotkey stay responsive
-- Killing the app in Task Manager no longer leaves background processes suspended
+- If the app crashes or is ended in Task Manager during Game Mode, a watchdog restores the PC
+- A scheduled task named `WindowsGameOptimizerRestore` also checks once a minute in case both processes are gone
+
+Restore immediately with:
+
+```powershell
+& "C:\Program Files\O7 Optimizer\Optimizer.exe" --restore
+```
+
+## Build from source
+
+```powershell
+dotnet build Optimizer.sln
+dotnet run --project src/Optimizer.App/Optimizer.App.csproj
+```
+
+The first launch asks for administrator approval.
+
+Create the installer with:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
+```
+
+This writes `dist\O7OptimizerSetup.exe`.
 
 ## Self-test
 

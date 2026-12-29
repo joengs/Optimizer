@@ -10,6 +10,9 @@ internal static class NativeMethods
     public const uint ProcessSetInformation = 0x0200;
     public const uint ProcessQueryInformation = 0x0400;
     public const uint ProcessSetQuota = 0x0100;
+    public const uint ProcessSetLimitedInformation = 0x2000;
+    public const uint ThreadSetInformation = 0x0020;
+    public const uint ThreadQueryInformation = 0x0040;
     public const int SystemMemoryListInformation = 80;
     public const int MemoryFlushModifiedList = 3;
     public const int MemoryPurgeStandbyList = 4;
@@ -53,6 +56,32 @@ internal static class NativeMethods
 
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool SetPriorityClass(IntPtr handle, uint priorityClass);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool GetProcessAffinityMask(IntPtr hProcess, out UIntPtr processAffinityMask, out UIntPtr systemAffinityMask);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SetProcessAffinityMask(IntPtr hProcess, UIntPtr processAffinityMask);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr OpenThread(uint desiredAccess, bool inheritHandle, int threadId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern UIntPtr SetThreadAffinityMask(IntPtr hThread, UIntPtr dwThreadAffinityMask);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool GetLogicalProcessorInformationEx(int relationshipType, IntPtr buffer, ref int returnedLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool GetSystemCpuSetInformation(
+        IntPtr information,
+        uint bufferLength,
+        out uint returnedLength,
+        IntPtr process,
+        uint flags);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SetProcessDefaultCpuSets(IntPtr process, uint[]? cpuSetIds, uint cpuSetIdCount);
 
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     public static extern bool QueryFullProcessImageName(IntPtr hProcess, int dwFlags, StringBuilder lpExeName, ref int lpdwSize);

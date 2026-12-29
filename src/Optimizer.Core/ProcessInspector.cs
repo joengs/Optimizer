@@ -108,6 +108,26 @@ public sealed class ProcessInspector
         return true;
     }
 
+    public bool IsGameCpuTarget(NativeProcessInfo process, OptimizerProfile profile)
+    {
+        if (process.Id == Environment.ProcessId)
+        {
+            return false;
+        }
+
+        if (ProfileStore.IsListed(profile.Games, process.Name, process.Path))
+        {
+            return true;
+        }
+
+        if (process.Name.Contains("Launcher", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return IsUnderGameInstallFolder(process.Path, profile);
+    }
+
     private bool HasAllowedOrGameAncestor(
         NativeProcessInfo process,
         OptimizerProfile profile,

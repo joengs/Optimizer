@@ -36,6 +36,21 @@ public static class SelfTest
             store.Save(profile);
             var loaded = store.Load();
             Check("profile-roundtrip", loaded.Allowlist.Count == 1 && loaded.Games.Count == 1, "Allowlist and games persist to JSON.");
+            loaded.Settings.StartWithWindows = true;
+            store.Save(loaded);
+            Check("startup-setting", store.Load().Settings.StartWithWindows, "Start with Windows persists in the profile.");
+            loaded.Settings.PhysicalCoresOnly = true;
+            loaded.Games[0].PhysicalCoresOnly = false;
+            loaded.Games[0].OneCcdOnly = true;
+            store.Save(loaded);
+            var overridden = store.Load();
+            var resolved = GameCpuPolicy.Resolve(overridden, overridden.Games[0]);
+            Check("game-cpu-override", overridden.Games[0].PhysicalCoresOnly == false && overridden.Games[0].OneCcdOnly == true &&
+                                      !resolved.PhysicalCoresOnly && resolved.OneCcdOnly,
+                "A game can override the general physical-cores and CCD settings.");
+            var inherited = GameCpuPolicy.Resolve(overridden, new AllowlistEntry { ExeName = "OtherGame.exe" });
+            Check("game-cpu-inherit", inherited.PhysicalCoresOnly && !inherited.OneCcdOnly,
+                "A game without overrides uses the general CPU settings.");
 
             Check("protected-csrss", ProtectedProcessCatalog.IsProtected(100, "csrss.exe", @"C:\Windows\System32\csrss.exe", 1), "csrss stays protected.");
             Check("protected-svchost", ProtectedProcessCatalog.IsProtected(200, "svchost.exe", @"C:\Windows\System32\svchost.exe", 0), "svchost stays protected.");
@@ -89,6 +104,17 @@ public static class SelfTest
                     $"VRAM used {sample.DedicatedVideoUsedBytes / (1024 * 1024)} MB of {sample.DedicatedVideoTotalBytes / (1024 * 1024)} MB on {sample.GpuName}.");
             }
 
+            var topology = CpuTopologyNative.Read();
+            Check("cpu-topology", topology.PhysicalCoreCount > 0 && topology.LogicalProcessorCount > 0 && topology.AllProcessorsMask != 0,
+                $"{topology.PhysicalCoreCount} physical cores, {topology.LogicalProcessorCount} logical processors, {topology.CacheGroupCount} cache groups.");
+            if (Environment.ProcessorCount == 24)
+            {
+                Check("cpu-topology-smt", topology.PhysicalCoreCount == 12 && topology.HasSmt,
+                    $"This PC reports {topology.PhysicalCoreCount} cores and SMT={(topology.HasSmt ? "on" : "off")}.");
+                Check("cpu-topology-ccd", topology.CacheGroupCount == 2 && (topology.OneCcdMask == 0xFFF || topology.OneCcdMask == 0xFFF000),
+                    $"One CCD mask is 0x{topology.OneCcdMask:X} across {topology.CacheGroupCount} dies.");
+            }
+
             using var dummy = StartDummy(tempRoot);
             Check("dummy-started", dummy is not null && !dummy.HasExited, dummy is null ? "Could not start dummy process." : $"Dummy PID {dummy.Id}");
             if (dummy is null)
@@ -107,6 +133,24 @@ public static class SelfTest
             Thread.Sleep(200);
             dummy.Refresh();
             Check("dummy-alive-after-trim", !dummy.HasExited, "Dummy process stays alive after RAM trim.");
+            Check("dummy-affinity-read", ProcessNative.TryGetAffinityMask(dummy.Id, out var originalMask), $"Original dummy affinity 0x{originalMask:X}.");
+            var physicalMask = topology.BuildGameMask(physicalCoresOnly: true, oneCcd: false);
+            if (physicalMask != 0 && physicalMask != originalMask)
+            {
+                Check("dummy-affinity-set", ProcessNative.TrySetAffinityMask(dummy.Id, physicalMask, out var affinityError), affinityError ?? $"Limited dummy to 0x{physicalMask:X}.");
+                Check("dummy-affinity-applied", ProcessNative.TryGetAffinityMask(dummy.Id, out var limitedMask) && limitedMask == physicalMask,
+                    $"Dummy affinity is 0x{limitedMask:X}.");
+                Check("dummy-affinity-restore", ProcessNative.TrySetAffinityMask(dummy.Id, originalMask, out var restoreAffinityError), restoreAffinityError ?? "Restored dummy affinity.");
+            }
+            else
+            {
+                Check("dummy-affinity-set", true, "Physical-core mask matches the current processor mask.");
+            }
+
+            var launcherInfo = new NativeProcessInfo { Id = 801, Name = "OptimizerLauncher.exe", Path = Path.Combine(tempRoot, "OptimizerLauncher.exe"), SessionId = 1 };
+            var gameProfile = new OptimizerProfile();
+            gameProfile.Games.Add(AllowlistEntry.FromProcess("OptimizerDummy.exe", Path.Combine(tempRoot, "OptimizerDummy.exe")));
+            Check("cpu-target-launcher", inspector.IsGameCpuTarget(launcherInfo, gameProfile), "Launcher-named processes are included in the Game Mode CPU apply set.");
 
             var snapshots = new SnapshotStore(snapshotPath);
             var profiles = new ProfileStore(profilePath);
@@ -168,6 +212,50 @@ public static class SelfTest
             Check("process-identity", dummyRecord is not null && !string.IsNullOrWhiteSpace(dummyRecord.Path) && !string.IsNullOrWhiteSpace(dummyRecord.WhatItIs),
                 dummyRecord is null ? "Dummy history record was missing." : $"{dummyRecord.WhatItIs} @ {dummyRecord.Location}");
 
+            var liveGameRunning = Process.GetProcessesByName("StarCitizen").Length > 0 ||
+                                  Process.GetProcessesByName("EasyAntiCheat_EOS").Length > 0;
+            if (liveGameRunning)
+            {
+                Check("cpu-affinity-engine", true, "Skipped engine CPU boost because a game or anti-cheat process is running.");
+            }
+            else
+            {
+                using var launcherDummy = StartNamedDummy(tempRoot, "OptimizerLauncher.exe");
+                isolated.Games.Clear();
+                isolated.Games.Add(AllowlistEntry.FromPath(Path.Combine(tempRoot, "OptimizerDummy.exe")));
+                isolated.Settings.PhysicalCoresOnly = true;
+                isolated.Settings.OneCcdOnly = false;
+                engine.SaveProfile(isolated);
+                ProcessNative.TryGetAffinityMask(dummy.Id, out var beforeDummyMask);
+                var cpuBoost = engine.Boost();
+                Thread.Sleep(300);
+                var dummyLimited = ProcessNative.TryGetAffinityMask(dummy.Id, out var boostedDummyMask) &&
+                                   boostedDummyMask == topology.BuildGameMask(true, false);
+                var launcherLimited = launcherDummy is not null &&
+                                      ProcessNative.TryGetAffinityMask(launcherDummy.Id, out var boostedLauncherMask) &&
+                                      boostedLauncherMask == topology.BuildGameMask(true, false);
+                Check("cpu-affinity-engine", cpuBoost.Success && dummyLimited && launcherLimited,
+                    cpuBoost.Success
+                        ? $"Dummy limited={dummyLimited}, launcher limited={launcherLimited}."
+                        : cpuBoost.Message);
+                var cpuRestore = engine.Restore();
+                Thread.Sleep(200);
+                var dummyRestored = ProcessNative.TryGetAffinityMask(dummy.Id, out var restoredDummyMask) && restoredDummyMask == beforeDummyMask;
+                Check("cpu-affinity-engine-restore", cpuRestore.Success && dummyRestored,
+                    dummyRestored ? "Dummy affinity was restored after Idle." : "Dummy affinity was not restored.");
+                try
+                {
+                    if (launcherDummy is not null && !launcherDummy.HasExited)
+                    {
+                        launcherDummy.Kill(entireProcessTree: true);
+                    }
+                }
+                catch
+                {
+                    // Launcher cleanup is best-effort.
+                }
+            }
+
             try
             {
                 if (!dummy.HasExited)
@@ -192,11 +280,13 @@ public static class SelfTest
         return failed == 0 ? 0 : 1;
     }
 
-    private static Process? StartDummy(string tempRoot)
+    private static Process? StartDummy(string tempRoot) => StartNamedDummy(tempRoot, "OptimizerDummy.exe");
+
+    private static Process? StartNamedDummy(string tempRoot, string fileName)
     {
         try
         {
-            var dummyPath = Path.Combine(tempRoot, "OptimizerDummy.exe");
+            var dummyPath = Path.Combine(tempRoot, fileName);
             File.Copy(Path.Combine(Environment.SystemDirectory, "ping.exe"), dummyPath, overwrite: true);
             Process.Start(new ProcessStartInfo
             {
@@ -207,9 +297,10 @@ public static class SelfTest
                 WindowStyle = ProcessWindowStyle.Hidden
             });
 
+            var processName = Path.GetFileNameWithoutExtension(fileName);
             for (var i = 0; i < 20; i++)
             {
-                var match = Process.GetProcessesByName("OptimizerDummy").FirstOrDefault();
+                var match = Process.GetProcessesByName(processName).FirstOrDefault();
                 if (match is not null)
                 {
                     return match;

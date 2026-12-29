@@ -43,6 +43,14 @@ public sealed class PriorityRecord
     public uint PriorityClass { get; set; }
 }
 
+public sealed class AffinityRecord
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+    public DateTime? StartTimeUtc { get; set; }
+    public ulong Mask { get; set; }
+}
+
 public sealed class ServiceRecord
 {
     public string Name { get; set; } = "";
@@ -57,6 +65,7 @@ public sealed class BoostSnapshot
     public string? ActiveGameName { get; set; }
     public List<SuspendedProcessRecord> Suspended { get; set; } = [];
     public List<PriorityRecord> Priorities { get; set; } = [];
+    public List<AffinityRecord> Affinities { get; set; } = [];
     public List<ServiceRecord> Services { get; set; } = [];
     public List<string> Notes { get; set; } = [];
 }

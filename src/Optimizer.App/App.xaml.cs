@@ -56,9 +56,17 @@ public partial class App : System.Windows.Application
         var recovery = _engine.RecoverIfNeeded();
         _watcher = new GameWatcher(_engine);
 
+        StartupTask.Sync(_engine.Profile.Settings.StartWithWindows);
+
         _window = new MainWindow(_engine, _watcher, recovery.Message);
         MainWindow = _window;
         _window.Show();
+        if (e.Args.Any(arg => arg.Equals("--startup", StringComparison.OrdinalIgnoreCase)))
+        {
+            _window.WindowState = WindowState.Minimized;
+            _window.Hide();
+        }
+
         _watcher.Start();
     }
 
