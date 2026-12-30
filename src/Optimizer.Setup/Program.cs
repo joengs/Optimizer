@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Win32;
+using Optimizer.Core;
 
 namespace Optimizer.Setup;
 
@@ -16,6 +17,7 @@ internal static class Program
     private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
+        Directory.SetCurrentDirectory(Environment.SystemDirectory);
         if (args.Any(arg => arg.Equals("/uninstall", StringComparison.OrdinalIgnoreCase) ||
                             arg.Equals("--uninstall", StringComparison.OrdinalIgnoreCase)))
         {
@@ -41,7 +43,11 @@ internal static class Program
         {
             var startWithWindows = ReadStartWithWindowsSetting();
             var desktopShortcut = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "O7 Optimizer.lnk"));
-            Install(startWithWindows, desktopShortcut, launchAfterInstall: true, showUi: false);
+            var updateResult = Install(startWithWindows, desktopShortcut, launchAfterInstall: true, showUi: false);
+            if (!string.IsNullOrWhiteSpace(updateResult.StartupWarning))
+            {
+                MessageBox.Show(updateResult.StartupWarning, "O7 Optimizer Update", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
         catch (Exception ex)
         {
@@ -49,7 +55,7 @@ internal static class Program
         }
     }
 
-    internal static void Install(bool startWithWindows, bool desktopShortcut, bool launchAfterInstall = false, bool showUi = true)
+    internal static InstallResult Install(bool startWithWindows, bool desktopShortcut, bool launchAfterInstall = false, bool showUi = true)
     {
         var payload = ExtractPayload();
         try
@@ -81,14 +87,15 @@ internal static class Program
             }
 
             WriteStartWithWindowsSetting(startWithWindows);
-            SetStartupTask(startWithWindows, exe);
             WriteUninstallEntry(exe);
+            var startupWarning = SetStartupTask(startWithWindows, exe);
 
             if (launchAfterInstall)
             {
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = exe,
+                    WorkingDirectory = InstallDirectory,
                     UseShellExecute = true
                 });
             }
@@ -96,6 +103,8 @@ internal static class Program
             {
                 MessageBox.Show("O7 Optimizer was updated.", "O7 Optimizer Update");
             }
+
+            return new InstallResult(startupWarning);
         }
         finally
         {
@@ -131,7 +140,7 @@ internal static class Program
         }
 
         CloseRunningOptimizer();
-        RunSchtasks($"/Delete /TN \"{TaskName}\" /F");
+        ScheduledTaskService.Delete(TaskName);
         TryDelete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), "Programs", "O7 Optimizer.lnk"));
         TryDelete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "O7 Optimizer.lnk"));
         try
@@ -241,19 +250,34 @@ internal static class Program
         File.WriteAllText(profilePath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 
-    private static void SetStartupTask(bool enabled, string exe)
+    private static string? SetStartupTask(bool enabled, string exe)
     {
-        if (enabled)
+        try
         {
-            var exitCode = RunSchtasks($"/Create /TN \"{TaskName}\" /SC ONLOGON /RL HIGHEST /F /TR \"\\\"{exe}\\\" --startup\"");
-            if (exitCode != 0)
+            if (enabled)
             {
-                throw new InvalidOperationException("Could not create the Windows startup task.");
+                ScheduledTaskService.RegisterLogonTask(
+                    TaskName,
+                    exe,
+                    "--startup",
+                    "Starts O7 Optimizer when you sign in to Windows.");
+                if (!ScheduledTaskService.Exists(TaskName))
+                {
+                    return "O7 Optimizer is installed, but Windows blocked the start-with-Windows task. You can turn that option on later in Settings.";
+                }
             }
+            else
+            {
+                ScheduledTaskService.Delete(TaskName);
+            }
+
+            return null;
         }
-        else
+        catch (Exception ex)
         {
-            RunSchtasks($"/Delete /TN \"{TaskName}\" /F");
+            return enabled
+                ? $"O7 Optimizer is installed, but start with Windows could not be enabled. {ex.Message}"
+                : null;
         }
     }
 
@@ -262,7 +286,7 @@ internal static class Program
         using var key = Registry.LocalMachine.CreateSubKey(UninstallKey)
             ?? throw new InvalidOperationException("Could not register O7 Optimizer with Windows uninstall.");
         key.SetValue("DisplayName", "O7 Optimizer");
-        key.SetValue("DisplayVersion", typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "1.1.0");
+        key.SetValue("DisplayVersion", typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "1.1.1");
         key.SetValue("Publisher", "O7 Optimizer");
         key.SetValue("DisplayIcon", exe);
         key.SetValue("InstallLocation", InstallDirectory);
@@ -295,19 +319,6 @@ internal static class Program
         }
     }
 
-    private static int RunSchtasks(string arguments)
-    {
-        using var process = Process.Start(new ProcessStartInfo
-        {
-            FileName = "schtasks.exe",
-            Arguments = arguments,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        });
-        process?.WaitForExit(8000);
-        return process?.ExitCode ?? 1;
-    }
-
     private static void TryDelete(string path)
     {
         try
@@ -337,4 +348,6 @@ internal static class Program
             // Temp payload cleanup is best-effort.
         }
     }
+
+    internal readonly record struct InstallResult(string? StartupWarning);
 }

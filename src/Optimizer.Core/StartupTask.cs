@@ -1,33 +1,10 @@
-using System.Diagnostics;
-
 namespace Optimizer.Core;
 
 public static class StartupTask
 {
     public const string TaskName = "O7OptimizerStartup";
 
-    public static bool IsEnabled()
-    {
-        try
-        {
-            var start = new ProcessStartInfo
-            {
-                FileName = "schtasks.exe",
-                Arguments = $"/Query /TN \"{TaskName}\"",
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
-            using var process = Process.Start(start);
-            process?.WaitForExit(5000);
-            return process?.ExitCode == 0;
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    public static bool IsEnabled() => ScheduledTaskService.Exists(TaskName);
 
     public static bool TrySetEnabled(bool enabled, out string? error)
     {
@@ -52,28 +29,17 @@ public static class StartupTask
 
         try
         {
-            var start = new ProcessStartInfo
-            {
-                FileName = "schtasks.exe",
-                Arguments = $"/Create /TN \"{TaskName}\" /SC ONLOGON /RL HIGHEST /F /TR \"\\\"{exe}\\\" --startup\"",
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
-            using var process = Process.Start(start);
-            process?.WaitForExit(8000);
-            if (process?.ExitCode == 0)
+            ScheduledTaskService.RegisterLogonTask(
+                TaskName,
+                exe,
+                "--startup",
+                "Starts O7 Optimizer when you sign in to Windows.");
+            if (ScheduledTaskService.Exists(TaskName))
             {
                 return true;
             }
 
-            error = process?.StandardError.ReadToEnd().Trim();
-            if (string.IsNullOrWhiteSpace(error))
-            {
-                error = "Could not create the Windows startup task.";
-            }
-
+            error = "Could not create the Windows startup task.";
             return false;
         }
         catch (Exception ex)
@@ -93,18 +59,8 @@ public static class StartupTask
 
         try
         {
-            var start = new ProcessStartInfo
-            {
-                FileName = "schtasks.exe",
-                Arguments = $"/Delete /TN \"{TaskName}\" /F",
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
-            using var process = Process.Start(start);
-            process?.WaitForExit(8000);
-            if (process?.ExitCode == 0 || !IsEnabled())
+            ScheduledTaskService.Delete(TaskName);
+            if (!IsEnabled())
             {
                 return true;
             }

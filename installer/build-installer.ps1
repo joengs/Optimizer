@@ -3,27 +3,26 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $publishDir = Join-Path $env:TEMP ('O7OptimizerAppPublish-' + [guid]::NewGuid().ToString('N'))
 $setupOutDir = Join-Path $env:TEMP ('O7OptimizerSetupPublish-' + [guid]::NewGuid().ToString('N'))
+$buildRoot = Join-Path $env:TEMP ('O7OptimizerBuild-' + [guid]::NewGuid().ToString('N'))
 $setupProject = Join-Path $root 'src\Optimizer.Setup\Optimizer.Setup.csproj'
-$payloadZip = Join-Path $root 'src\Optimizer.Setup\payload.zip'
+$payloadZip = Join-Path $env:TEMP ('O7OptimizerPayload-' + [guid]::NewGuid().ToString('N') + '.zip')
 $setupExe = Join-Path $root 'dist\O7OptimizerSetup.exe'
 $distPublish = Join-Path $root 'dist\publish'
+$appObj = Join-Path $buildRoot 'app-obj\'
+$appBin = Join-Path $buildRoot 'app-bin\'
+$setupObj = Join-Path $buildRoot 'setup-obj\'
+$setupBin = Join-Path $buildRoot 'setup-bin\'
 
-New-Item -ItemType Directory -Force -Path $publishDir, $setupOutDir, (Split-Path $setupExe) | Out-Null
+New-Item -ItemType Directory -Force -Path $publishDir, $setupOutDir, $buildRoot, (Split-Path $setupExe) | Out-Null
 
-$markupCache = Join-Path $root 'src\Optimizer.App\obj\Release\net8.0-windows\win-x64\Optimizer_MarkupCompile.cache'
-if (Test-Path $markupCache) {
-    Remove-Item $markupCache -Force -ErrorAction SilentlyContinue
-}
-
-dotnet publish (Join-Path $root 'src\Optimizer.App\Optimizer.App.csproj') -c Release -r win-x64 --self-contained true -o $publishDir
+dotnet publish (Join-Path $root 'src\Optimizer.App\Optimizer.App.csproj') -c Release -r win-x64 --self-contained true -o $publishDir -p:BaseIntermediateOutputPath=$appObj -p:BaseOutputPath=$appBin
 if ($LASTEXITCODE -ne 0) {
     throw 'dotnet publish failed for Optimizer.App.'
 }
 
-if (Test-Path $payloadZip) { Remove-Item $payloadZip -Force }
 Compress-Archive -Path (Join-Path $publishDir '*') -DestinationPath $payloadZip -Force
 
-dotnet publish $setupProject -c Release -r win-x64 --self-contained true -o $setupOutDir
+dotnet publish $setupProject -c Release -r win-x64 --self-contained true -o $setupOutDir -p:BaseIntermediateOutputPath=$setupObj -p:BaseOutputPath=$setupBin -p:PayloadZip=$payloadZip
 if ($LASTEXITCODE -ne 0) {
     throw 'dotnet publish failed for Optimizer.Setup.'
 }
@@ -43,4 +42,6 @@ try {
     Write-Output "Published app files remain in $publishDir"
 }
 
+Remove-Item $buildRoot -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item $payloadZip -Force -ErrorAction SilentlyContinue
 Write-Output "Created $setupExe"

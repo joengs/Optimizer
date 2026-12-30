@@ -130,10 +130,25 @@ if (-not $profile.settings) {
 $profile.settings | Add-Member -NotePropertyName startWithWindows -NotePropertyValue ([bool]$startupBox.Checked) -Force
 $profile | ConvertTo-Json -Depth 8 | Set-Content -Path $profilePath -Encoding UTF8
 
+$scheduler = New-Object -ComObject Schedule.Service
+$scheduler.Connect()
+$folder = $scheduler.GetFolder('\')
 if ($startupBox.Checked) {
-    schtasks.exe /Create /TN 'O7OptimizerStartup' /SC ONLOGON /RL HIGHEST /F /TR "`"$exe`" --startup" | Out-Null
+    $task = $scheduler.NewTask(0)
+    $task.RegistrationInfo.Description = 'Starts O7 Optimizer when you sign in to Windows.'
+    $task.Principal.RunLevel = 1
+    $task.Settings.DisallowStartIfOnBatteries = $false
+    $task.Settings.StopIfGoingOnBatteries = $false
+    $task.Settings.Enabled = $true
+    $trigger = $task.Triggers.Create(9)
+    $trigger.Enabled = $true
+    $action = $task.Actions.Create(0)
+    $action.Path = $exe
+    $action.Arguments = '--startup'
+    $action.WorkingDirectory = Split-Path $exe
+    $folder.RegisterTaskDefinition('O7OptimizerStartup', $task, 6, $null, $null, 3) | Out-Null
 } else {
-    schtasks.exe /Delete /TN 'O7OptimizerStartup' /F 2>$null | Out-Null
+    try { $folder.DeleteTask('O7OptimizerStartup', 0) } catch { }
 }
 
 $uninstallKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\O7Optimizer'

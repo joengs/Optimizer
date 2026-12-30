@@ -19,6 +19,12 @@ if ($confirm -ne [System.Windows.Forms.DialogResult]::Yes) {
 }
 
 Get-Process Optimizer -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+try {
+    $scheduler = New-Object -ComObject Schedule.Service
+    $scheduler.Connect()
+    $scheduler.GetFolder('\').DeleteTask('O7OptimizerStartup', 0)
+} catch {
+}
 schtasks.exe /Delete /TN 'O7OptimizerStartup' /F 2>$null | Out-Null
 
 $startMenu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\O7 Optimizer.lnk'

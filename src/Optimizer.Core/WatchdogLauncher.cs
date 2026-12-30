@@ -38,15 +38,11 @@ public static class WatchdogLauncher
 
         try
         {
-            var start = new ProcessStartInfo
-            {
-                FileName = "schtasks.exe",
-                Arguments = $"/Create /TN \"WindowsGameOptimizerRestore\" /SC MINUTE /MO 1 /RL HIGHEST /F /TR \"\\\"{exe}\\\" --restore-if-orphaned\"",
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            using var process = Process.Start(start);
-            process?.WaitForExit(5000);
+            ScheduledTaskService.RegisterMinuteTask(
+                "WindowsGameOptimizerRestore",
+                exe,
+                "--restore-if-orphaned",
+                "Restores suspended processes if O7 Optimizer exits during Game Mode.");
         }
         catch
         {

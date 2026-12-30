@@ -100,13 +100,19 @@ internal sealed class InstallForm : Form
 
         try
         {
-            Program.Install(_startupBox.Checked, _desktopBox.Checked);
+            var result = Program.Install(_startupBox.Checked, _desktopBox.Checked);
+            if (!string.IsNullOrWhiteSpace(result.StartupWarning))
+            {
+                MessageBox.Show(result.StartupWarning, "O7 Optimizer Setup", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+
             var launch = MessageBox.Show("O7 Optimizer is installed. Start it now?", "O7 Optimizer Setup", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
             if (launch == DialogResult.Yes)
             {
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
                 {
                     FileName = Path.Combine(Program.InstallDirectory, "Optimizer.exe"),
+                    WorkingDirectory = Program.InstallDirectory,
                     UseShellExecute = true
                 });
             }

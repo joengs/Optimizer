@@ -21,8 +21,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Optimizer.Core\Optimizer.Core.csproj" />
     <EmbeddedResource Include="..\..\installer\Uninstall-O7Optimizer.ps1" LogicalName="Uninstall-O7Optimizer.ps1" />
-    <EmbeddedResource Include="payload.zip" LogicalName="payload.zip" Condition="Exists('payload.zip')" />
+    <EmbeddedResource Include="$(PayloadZip)" LogicalName="payload.zip" Condition="'$(PayloadZip)' != '' and Exists('$(PayloadZip)')" />
+    <EmbeddedResource Include="payload.zip" LogicalName="payload.zip" Condition="'$(PayloadZip)' == '' and Exists('payload.zip')" />
   </ItemGroup>
 
 </Project>
