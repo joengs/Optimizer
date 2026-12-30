@@ -9,4 +9,5 @@ public sealed class OptimizerSettings
     public bool PhysicalCoresOnly { get; set; }
     public bool OneCcdOnly { get; set; }
     public bool StartWithWindows { get; set; }
+    public bool CheckForUpdates { get; set; } = true;
 }

@@ -23,12 +23,33 @@ internal static class Program
             return;
         }
 
+        if (args.Any(arg => arg.Equals("/update", StringComparison.OrdinalIgnoreCase) ||
+                            arg.Equals("--update", StringComparison.OrdinalIgnoreCase)))
+        {
+            ApplyUpdate();
+            return;
+        }
+
         Application.Run(new InstallForm());
     }
 
     internal static string InstallDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "O7 Optimizer");
 
-    internal static void Install(bool startWithWindows, bool desktopShortcut)
+    private static void ApplyUpdate()
+    {
+        try
+        {
+            var startWithWindows = ReadStartWithWindowsSetting();
+            var desktopShortcut = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "O7 Optimizer.lnk"));
+            Install(startWithWindows, desktopShortcut, launchAfterInstall: true, showUi: false);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "O7 Optimizer Update", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    internal static void Install(bool startWithWindows, bool desktopShortcut, bool launchAfterInstall = false, bool showUi = true)
     {
         var payload = ExtractPayload();
         try
@@ -62,10 +83,42 @@ internal static class Program
             WriteStartWithWindowsSetting(startWithWindows);
             SetStartupTask(startWithWindows, exe);
             WriteUninstallEntry(exe);
+
+            if (launchAfterInstall)
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = exe,
+                    UseShellExecute = true
+                });
+            }
+            else if (!showUi)
+            {
+                MessageBox.Show("O7 Optimizer was updated.", "O7 Optimizer Update");
+            }
         }
         finally
         {
             TryDeleteDirectory(payload);
+        }
+    }
+
+    private static bool ReadStartWithWindowsSetting()
+    {
+        try
+        {
+            var profilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Optimizer", "profile.json");
+            if (!File.Exists(profilePath))
+            {
+                return false;
+            }
+
+            var root = JsonNode.Parse(File.ReadAllText(profilePath));
+            return root?["settings"]?["startWithWindows"]?.GetValue<bool>() == true;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -209,6 +262,7 @@ internal static class Program
         using var key = Registry.LocalMachine.CreateSubKey(UninstallKey)
             ?? throw new InvalidOperationException("Could not register O7 Optimizer with Windows uninstall.");
         key.SetValue("DisplayName", "O7 Optimizer");
+        key.SetValue("DisplayVersion", typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "1.1.0");
         key.SetValue("Publisher", "O7 Optimizer");
         key.SetValue("DisplayIcon", exe);
         key.SetValue("InstallLocation", InstallDirectory);

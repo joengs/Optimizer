@@ -100,6 +100,11 @@ public sealed class ProcessInspector
             return false;
         }
 
+        if (allProcesses is not null && GameCompanionFinder.IsCompanion(process, profile, allProcesses))
+        {
+            return false;
+        }
+
         if (allProcesses is not null && HasAllowedOrGameAncestor(process, profile, allProcesses))
         {
             return false;
@@ -165,12 +170,44 @@ public sealed class ProcessInspector
     {
         var exeName = ProtectedProcessCatalog.NormalizeName(name);
         if (exeName.Equals("audiodg.exe", StringComparison.OrdinalIgnoreCase) ||
-            IsInputDeviceProcess(exeName, path))
+            IsInputDeviceProcess(exeName, path) ||
+            IsGameRuntimeProcess(exeName, path))
         {
             return true;
         }
 
         return false;
+    }
+
+    private static bool IsGameRuntimeProcess(string exeName, string? path)
+    {
+        if (exeName.StartsWith("EasyAntiCheat", StringComparison.OrdinalIgnoreCase) ||
+            exeName.StartsWith("BEService", StringComparison.OrdinalIgnoreCase) ||
+            exeName.StartsWith("BattlEye", StringComparison.OrdinalIgnoreCase) ||
+            exeName.Equals("CrashHandler.exe", StringComparison.OrdinalIgnoreCase) ||
+            exeName.Equals("nvcontainer.exe", StringComparison.OrdinalIgnoreCase) ||
+            exeName.Equals("NVDisplay.Container.exe", StringComparison.OrdinalIgnoreCase) ||
+            exeName.Equals("NVIDIA Share.exe", StringComparison.OrdinalIgnoreCase) ||
+            exeName.Equals("nvsphelper64.exe", StringComparison.OrdinalIgnoreCase) ||
+            exeName.Equals("MSIAfterburner.exe", StringComparison.OrdinalIgnoreCase) ||
+            exeName.Equals("RTSS.exe", StringComparison.OrdinalIgnoreCase) ||
+            exeName.Equals("EncoderServer.exe", StringComparison.OrdinalIgnoreCase) ||
+            exeName.Equals("RTSSHooksLoader64.exe", StringComparison.OrdinalIgnoreCase) ||
+            exeName.Equals("WmiPrvSE.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        return path.Contains(@"\EasyAntiCheat", StringComparison.OrdinalIgnoreCase) ||
+               path.Contains(@"\BattlEye\", StringComparison.OrdinalIgnoreCase) ||
+               path.Contains(@"\NVIDIA Corporation\", StringComparison.OrdinalIgnoreCase) ||
+               path.Contains(@"\MSI Afterburner\", StringComparison.OrdinalIgnoreCase) ||
+               path.Contains(@"\RivaTuner\", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsInputDeviceProcess(string exeName, string? path)

@@ -262,6 +262,27 @@ public sealed class OptimizationEngine : IDisposable
 
     public AllowlistEntry? FindRunningGame() => FindRunningGames().FirstOrDefault();
 
+    public bool GameHasVisibleWindow(AllowlistEntry game)
+    {
+        var visible = ProcessNative.GetPidsWithVisibleWindows();
+        foreach (var process in ProcessNative.EnumerateProcesses())
+        {
+            if (ProfileStore.IsListed([game], process.Name, process.Path) && visible.Contains(process.Id))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public IReadOnlyList<GameCompanion> FindGameCompanions()
+    {
+        OptimizerProfile profile;
+        lock (_gate) profile = _profile;
+        return GameCompanionFinder.Find(profile, ProcessNative.EnumerateProcesses());
+    }
+
     public IReadOnlyList<AllowlistEntry> FindRunningGames()
     {
         OptimizerProfile profile;

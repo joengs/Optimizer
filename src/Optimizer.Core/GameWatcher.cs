@@ -55,7 +55,8 @@ public sealed class GameWatcher : IDisposable
             if (profile.Settings.AutoBoost &&
                 runningGame is not null &&
                 !_engine.IsBoosted &&
-                !_gamesRunningAtStart.Contains(ProtectedProcessCatalog.NormalizeName(runningGame.ExeName)))
+                !_gamesRunningAtStart.Contains(ProtectedProcessCatalog.NormalizeName(runningGame.ExeName)) &&
+                _engine.GameHasVisibleWindow(runningGame))
             {
                 _engine.Boost(runningGame);
                 Changed?.Invoke(this, EventArgs.Empty);

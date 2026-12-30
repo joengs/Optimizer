@@ -39,6 +39,11 @@ public static class SelfTest
             loaded.Settings.StartWithWindows = true;
             store.Save(loaded);
             Check("startup-setting", store.Load().Settings.StartWithWindows, "Start with Windows persists in the profile.");
+            Check("update-version-parse", AppVersion.TryParse("v1.2.0", out var parsedUpdate) && parsedUpdate == new Version(1, 2, 0),
+                "GitHub release tags parse into versions.");
+            Check("update-version-newer", AppVersion.IsNewer(new Version(1, 2, 0), new Version(1, 1, 0)) &&
+                                         !AppVersion.IsNewer(new Version(1, 1, 0), new Version(1, 1, 0)),
+                "Only a higher GitHub release counts as an update.");
             loaded.Settings.PhysicalCoresOnly = true;
             loaded.Games[0].PhysicalCoresOnly = false;
             loaded.Games[0].OneCcdOnly = true;
@@ -92,6 +97,23 @@ public static class SelfTest
             var tree = new[] { cursor, node, nested };
             Check("keep-cursor-node", !inspector.ShouldSuspend(node, cursorProfile, null, tree), "Cursor helper processes stay running.");
             Check("keep-cursor-nested-node", !inspector.ShouldSuspend(nested, cursorProfile, null, tree), "Nested Cursor helpers stay running.");
+            var companionProfile = new OptimizerProfile();
+            companionProfile.Games.Add(AllowlistEntry.FromPath(@"E:\Star Citizen\StarCitizen\LIVE\Bin64\StarCitizen.exe"));
+            var game = new Optimizer.Native.NativeProcessInfo { Id = 40, Name = "StarCitizen.exe", Path = @"E:\Star Citizen\StarCitizen\LIVE\Bin64\StarCitizen.exe", SessionId = 1, ParentId = 41 };
+            var launcherProcess = new Optimizer.Native.NativeProcessInfo { Id = 41, Name = "StarCitizen_Launcher.exe", Path = @"E:\Star Citizen\StarCitizen\LIVE\StarCitizen_Launcher.exe", SessionId = 1, ParentId = 1 };
+            var crashHandler = new Optimizer.Native.NativeProcessInfo { Id = 42, Name = "CrashHandler.exe", Path = @"E:\Star Citizen\StarCitizen\LIVE\Tools\Public\CrashHandler.exe", SessionId = 1, ParentId = 40 };
+            var shaderHelper = new Optimizer.Native.NativeProcessInfo { Id = 43, Name = "ShaderCompileWorker.exe", Path = @"C:\Users\joeng\AppData\Local\Temp\ShaderCompileWorker.exe", SessionId = 1, ParentId = 40 };
+            var gameTree = new[] { game, launcherProcess, crashHandler, shaderHelper };
+            Check("keep-game-child", !inspector.ShouldSuspend(shaderHelper, companionProfile, null, gameTree), "Processes started by a listed game stay running.");
+            var companions = GameCompanionFinder.Find(companionProfile, gameTree);
+            Check("detect-game-companions", companions.Any(companion => companion.ExeName.Equals("ShaderCompileWorker.exe", StringComparison.OrdinalIgnoreCase)),
+                "Game-started processes are offered for the allowlist.");
+            var nvidia = new Optimizer.Native.NativeProcessInfo { Id = 44, Name = "nvcontainer.exe", Path = @"C:\Program Files\NVIDIA Corporation\NvContainer\nvcontainer.exe", SessionId = 1 };
+            Check("keep-nvcontainer", !inspector.ShouldSuspend(nvidia, new OptimizerProfile()), "NVIDIA container stays running so the game does not hang.");
+            var afterburnerProcess = new Optimizer.Native.NativeProcessInfo { Id = 45, Name = "MSIAfterburner.exe", Path = @"C:\Program Files (x86)\MSI Afterburner\MSIAfterburner.exe", SessionId = 1 };
+            Check("keep-afterburner", !inspector.ShouldSuspend(afterburnerProcess, new OptimizerProfile()), "MSI Afterburner stays running so overlay hooks are not frozen.");
+            var eac = new Optimizer.Native.NativeProcessInfo { Id = 46, Name = "EasyAntiCheat_EOS.exe", Path = @"C:\Program Files (x86)\EasyAntiCheat_EOS\EasyAntiCheat_EOS.exe", SessionId = 1 };
+            Check("keep-eac", !inspector.ShouldSuspend(eac, new OptimizerProfile()), "Easy Anti-Cheat stays running.");
 
             using (var metrics = new SystemMetricsNative())
             {

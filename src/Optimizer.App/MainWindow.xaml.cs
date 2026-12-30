@@ -24,6 +24,8 @@ public partial class MainWindow : Window
     private bool _modeBusy;
     private bool? _shownBoosted;
     private int _shownSuspendedCount = -1;
+    private bool _companionPromptOpen;
+    private readonly HashSet<string> _promptedCompanions = new(StringComparer.OrdinalIgnoreCase);
 
     public MainWindow(OptimizationEngine engine, GameWatcher watcher, string startupMessage)
     {
@@ -34,6 +36,7 @@ public partial class MainWindow : Window
 
         ProtectedBox.ItemsSource = ProtectedProcessCatalog.Names.OrderBy(n => n).ToList();
         LoadProfileIntoUi();
+        Loaded += async (_, _) => await CheckForUpdatesAsync(manual: false);
 
         _engine.StateChanged += (_, _) => Dispatcher.BeginInvoke(() =>
         {
@@ -43,12 +46,17 @@ public partial class MainWindow : Window
                 RefreshSuspendedList();
             }
         });
-        _watcher.Changed += (_, _) => Dispatcher.BeginInvoke(RefreshDashboard);
+        _watcher.Changed += (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            RefreshDashboard();
+            MaybePromptGameCompanions();
+        });
 
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _refreshTimer.Tick += (_, _) =>
         {
             RefreshDashboard();
+            MaybePromptGameCompanions();
             if (SuspendedPage.Visibility == Visibility.Visible)
             {
                 RefreshSuspendedList();
@@ -255,6 +263,7 @@ public partial class MainWindow : Window
         profile.Settings.PauseSysMain = PauseSysMainBox.IsChecked == true;
         profile.Settings.PhysicalCoresOnly = PhysicalCoresBox.IsChecked == true;
         profile.Settings.OneCcdOnly = OneCcdBox.IsChecked == true;
+        profile.Settings.CheckForUpdates = CheckForUpdatesBox.IsChecked == true;
         var startWithWindows = StartWithWindowsBox.IsChecked == true;
         if (profile.Settings.StartWithWindows != startWithWindows)
         {
@@ -339,6 +348,113 @@ public partial class MainWindow : Window
         };
     }
 
+    private async void CheckForUpdates_Click(object sender, RoutedEventArgs e)
+        => await CheckForUpdatesAsync(manual: true);
+
+    private async Task CheckForUpdatesAsync(bool manual)
+    {
+        if (!manual && !_engine.Profile.Settings.CheckForUpdates)
+        {
+            return;
+        }
+
+        if (!manual && _engine.IsBoosted)
+        {
+            return;
+        }
+
+        try
+        {
+            HeaderStatus.Text = manual ? "Checking GitHub for updates..." : HeaderStatus.Text;
+            var update = await UpdateChecker.CheckAsync();
+            if (update is null)
+            {
+                if (manual)
+                {
+                    HeaderStatus.Text = $"O7 Optimizer {AppVersion.CurrentText} is up to date.";
+                }
+
+                return;
+            }
+
+            if (!IsVisible)
+            {
+                Show();
+                WindowState = WindowState.Normal;
+                Activate();
+            }
+
+            var dialog = new UpdateWindow(update) { Owner = this };
+            dialog.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            if (manual)
+            {
+                HeaderStatus.Text = "Could not check for updates: " + ex.Message;
+            }
+        }
+    }
+
+    private void MaybePromptGameCompanions()
+    {
+        if (_companionPromptOpen)
+        {
+            return;
+        }
+
+        if (_engine.FindRunningGame() is null)
+        {
+            _promptedCompanions.Clear();
+            return;
+        }
+
+        var companions = _engine.FindGameCompanions()
+            .Where(companion => !_promptedCompanions.Contains(companion.ExeName))
+            .ToList();
+        if (companions.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var companion in companions)
+        {
+            _promptedCompanions.Add(companion.ExeName);
+        }
+
+        _companionPromptOpen = true;
+        try
+        {
+            if (!IsVisible)
+            {
+                Show();
+                WindowState = WindowState.Normal;
+                Activate();
+            }
+
+            var dialog = new GameCompanionWindow(companions) { Owner = this };
+            if (dialog.ShowDialog() == true)
+            {
+                var profile = _engine.Profile;
+                foreach (var companion in dialog.SelectedCompanions)
+                {
+                    if (!ProfileStore.IsListed(profile.Allowlist, companion.ExeName, companion.FullPath))
+                    {
+                        profile.Allowlist.Add(companion.ToAllowlistEntry());
+                    }
+                }
+
+                _engine.SaveProfile(profile);
+                LoadProfileIntoUi();
+                HeaderStatus.Text = "Added the selected game processes to the allowlist.";
+            }
+        }
+        finally
+        {
+            _companionPromptOpen = false;
+        }
+    }
+
     private AllowlistEntry? PickEntry()
     {
         var picker = new ProcessPickerWindow(_engine.GetLiveProcesses()) { Owner = this };
@@ -369,6 +485,8 @@ public partial class MainWindow : Window
         PhysicalCoresBox.IsChecked = profile.Settings.PhysicalCoresOnly;
         OneCcdBox.IsChecked = profile.Settings.OneCcdOnly;
         StartWithWindowsBox.IsChecked = profile.Settings.StartWithWindows || StartupTask.IsEnabled();
+        CheckForUpdatesBox.IsChecked = profile.Settings.CheckForUpdates;
+        VersionLabel.Text = $"Version {AppVersion.CurrentText}";
         _settingsReady = true;
     }
 

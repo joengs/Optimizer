@@ -289,12 +289,19 @@
                     <Border Background="{StaticResource PanelBrush}" CornerRadius="8" Padding="16">
                         <StackPanel>
                             <CheckBox x:Name="AutoBoostBox" Content="Switch to Game Mode when a listed game starts" Checked="SettingsChanged" Unchecked="SettingsChanged" />
+                            <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,8"
+                                       Text="Auto Game Mode waits until the game window is open, then keeps processes started by the game or its launcher running. O7 Optimizer will ask whether those processes should be added to the allowlist." />
                             <CheckBox x:Name="RestoreOnExitBox" Content="Switch back to Idle when the game exits" Checked="SettingsChanged" Unchecked="SettingsChanged" />
                             <CheckBox x:Name="PauseSearchBox" Content="Pause Windows Search in Game Mode" Checked="SettingsChanged" Unchecked="SettingsChanged" />
                             <CheckBox x:Name="PauseSysMainBox" Content="Pause SysMain in Game Mode" Checked="SettingsChanged" Unchecked="SettingsChanged" />
                             <CheckBox x:Name="PhysicalCoresBox" Content="Use physical CPU cores only in Game Mode" Checked="SettingsChanged" Unchecked="SettingsChanged" />
                             <CheckBox x:Name="OneCcdBox" Content="Keep the game on one CCD in Game Mode" Checked="SettingsChanged" Unchecked="SettingsChanged" />
                             <CheckBox x:Name="StartWithWindowsBox" Content="Start O7 Optimizer when Windows starts" Checked="SettingsChanged" Unchecked="SettingsChanged" />
+                            <CheckBox x:Name="CheckForUpdatesBox" Content="Check GitHub for a new version when O7 Optimizer starts" Checked="SettingsChanged" Unchecked="SettingsChanged" />
+                            <DockPanel Margin="0,4,0,8">
+                                <Button DockPanel.Dock="Right" Content="Check for updates" Click="CheckForUpdates_Click" />
+                                <TextBlock x:Name="VersionLabel" Style="{StaticResource MutedText}" VerticalAlignment="Center" />
+                            </DockPanel>
                             <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"
                                        Text="CPU core limits are optional and apply to listed games, launchers, and helpers in the game folder. Physical cores only is a software stand-in for turning SMT off. One CCD keeps the game on a single chiplet. Each game can override these general settings on the Games page. Windows cannot disable SMT itself; that stays a BIOS setting. A game with anti-cheat may need a restart after enabling these." />
                             <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"
