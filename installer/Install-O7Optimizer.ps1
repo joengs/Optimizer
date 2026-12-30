@@ -157,7 +157,8 @@ Set-ItemProperty $uninstallKey -Name DisplayName -Value 'O7 Optimizer'
 Set-ItemProperty $uninstallKey -Name Publisher -Value 'O7 Optimizer'
 Set-ItemProperty $uninstallKey -Name DisplayIcon -Value $exe
 Set-ItemProperty $uninstallKey -Name InstallLocation -Value $installDir
-Set-ItemProperty $uninstallKey -Name UninstallString -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$installDir\Uninstall-O7Optimizer.ps1`""
+Set-ItemProperty $uninstallKey -Name UninstallString -Value "`"$installDir\O7OptimizerSetup.exe`" /uninstall"
+Set-ItemProperty $uninstallKey -Name QuietUninstallString -Value "`"$installDir\O7OptimizerSetup.exe`" /uninstall /quiet"
 Set-ItemProperty $uninstallKey -Name NoModify -Value 1 -Type DWord
 Set-ItemProperty $uninstallKey -Name NoRepair -Value 1 -Type DWord
 

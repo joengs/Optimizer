@@ -11,7 +11,9 @@ namespace Optimizer.Setup;
 internal static class Program
 {
     private const string TaskName = "O7OptimizerStartup";
+    private const string RestoreTaskName = "WindowsGameOptimizerRestore";
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\O7Optimizer";
+    private const string SetupFileName = "O7OptimizerSetup.exe";
 
     [STAThread]
     private static void Main(string[] args)
@@ -21,7 +23,27 @@ internal static class Program
         if (args.Any(arg => arg.Equals("/uninstall", StringComparison.OrdinalIgnoreCase) ||
                             arg.Equals("--uninstall", StringComparison.OrdinalIgnoreCase)))
         {
-            Uninstall();
+            var quiet = args.Any(arg => arg.Equals("/quiet", StringComparison.OrdinalIgnoreCase) ||
+                                        arg.Equals("/S", StringComparison.OrdinalIgnoreCase));
+            try
+            {
+                if (TryRelaunchUninstallFromTemp(quiet, args))
+                {
+                    return;
+                }
+
+                Uninstall(quiet);
+            }
+            catch (Exception ex)
+            {
+                if (!quiet)
+                {
+                    MessageBox.Show(ex.Message, "O7 Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+
+                Environment.ExitCode = 1;
+            }
+
             return;
         }
 
@@ -64,6 +86,7 @@ internal static class Program
             Directory.CreateDirectory(InstallDirectory);
             CopyDirectory(payload, InstallDirectory);
             WriteEmbeddedFile("Uninstall-O7Optimizer.ps1", Path.Combine(InstallDirectory, "Uninstall-O7Optimizer.ps1"));
+            CopySetupForUninstall();
 
             var exe = Path.Combine(InstallDirectory, "Optimizer.exe");
             if (!File.Exists(exe))
@@ -131,29 +154,84 @@ internal static class Program
         }
     }
 
-    private static void Uninstall()
+    private static bool TryRelaunchUninstallFromTemp(bool quiet, string[] args)
     {
-        var confirm = MessageBox.Show("Uninstall O7 Optimizer?", "O7 Optimizer", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-        if (confirm != DialogResult.Yes)
+        if (args.Any(arg => arg.Equals("/fromtemp", StringComparison.OrdinalIgnoreCase)))
         {
-            return;
+            return false;
         }
 
-        CloseRunningOptimizer();
-        ScheduledTaskService.Delete(TaskName);
-        TryDelete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), "Programs", "O7 Optimizer.lnk"));
-        TryDelete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "O7 Optimizer.lnk"));
+        var current = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(current) ||
+            !current.StartsWith(InstallDirectory, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "O7OptimizerUninstall-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        var tempExe = Path.Combine(tempDir, SetupFileName);
+        File.Copy(current, tempExe, overwrite: true);
+        using var process = Process.Start(new ProcessStartInfo
+        {
+            FileName = tempExe,
+            Arguments = quiet
+                ? $"/uninstall /fromtemp /quiet /waitpid {Environment.ProcessId}"
+                : $"/uninstall /fromtemp /waitpid {Environment.ProcessId}",
+            UseShellExecute = false
+        });
+        process?.WaitForExit();
+        Environment.ExitCode = process?.ExitCode ?? 1;
+        return true;
+    }
+
+    private static void Uninstall(bool quiet)
+    {
+        if (!quiet)
+        {
+            var confirm = MessageBox.Show("Uninstall O7 Optimizer?", "O7 Optimizer", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (confirm != DialogResult.Yes)
+            {
+                return;
+            }
+        }
+
         try
         {
-            Registry.LocalMachine.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false);
-        }
-        catch
-        {
-            // The uninstall entry may already be gone.
-        }
+            CloseRunningOptimizer();
+            ScheduledTaskService.Delete(TaskName);
+            ScheduledTaskService.Delete(RestoreTaskName);
+            TryDelete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), "Programs", "O7 Optimizer.lnk"));
+            TryDelete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "O7 Optimizer.lnk"));
+            try
+            {
+                Registry.LocalMachine.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false);
+            }
+            catch
+            {
+                // The uninstall entry may already be gone.
+            }
 
-        TryDeleteDirectory(InstallDirectory);
-        MessageBox.Show("O7 Optimizer was uninstalled. Your allowlist and settings in AppData were left in place.", "O7 Optimizer");
+            DeleteInstallDirectory();
+            if (Directory.Exists(InstallDirectory))
+            {
+                ScheduleLeftoverCleanup();
+            }
+
+            if (!quiet)
+            {
+                MessageBox.Show("O7 Optimizer was uninstalled. Your allowlist and settings in AppData were left in place.", "O7 Optimizer");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!quiet)
+            {
+                MessageBox.Show(ex.Message, "O7 Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+
+            Environment.ExitCode = 1;
+        }
     }
 
     private static string ExtractPayload()
@@ -286,13 +364,78 @@ internal static class Program
         using var key = Registry.LocalMachine.CreateSubKey(UninstallKey)
             ?? throw new InvalidOperationException("Could not register O7 Optimizer with Windows uninstall.");
         key.SetValue("DisplayName", "O7 Optimizer");
-        key.SetValue("DisplayVersion", typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "1.1.1");
+        key.SetValue("DisplayVersion", typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "1.1.2");
         key.SetValue("Publisher", "O7 Optimizer");
         key.SetValue("DisplayIcon", exe);
         key.SetValue("InstallLocation", InstallDirectory);
-        key.SetValue("UninstallString", $"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{Path.Combine(InstallDirectory, "Uninstall-O7Optimizer.ps1")}\"");
+        var setup = Path.Combine(InstallDirectory, SetupFileName);
+        key.SetValue("UninstallString", $"\"{setup}\" /uninstall");
+        key.SetValue("QuietUninstallString", $"\"{setup}\" /uninstall /quiet");
         key.SetValue("NoModify", 1, RegistryValueKind.DWord);
         key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+    }
+
+    private static void CopySetupForUninstall()
+    {
+        var source = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(source) || !File.Exists(source))
+        {
+            throw new InvalidOperationException("The setup file could not be copied for uninstall.");
+        }
+
+        var destination = Path.Combine(InstallDirectory, SetupFileName);
+        if (!source.Equals(destination, StringComparison.OrdinalIgnoreCase))
+        {
+            File.Copy(source, destination, overwrite: true);
+        }
+    }
+
+    private static void DeleteInstallDirectory()
+    {
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            CloseRunningOptimizer();
+            TryDeleteDirectory(InstallDirectory);
+            if (!Directory.Exists(InstallDirectory))
+            {
+                return;
+            }
+
+            Thread.Sleep(500);
+        }
+
+        // The Settings uninstaller stays locked until this process exits, so leftover files are removed afterwards.
+    }
+
+    private static void ScheduleLeftoverCleanup()
+    {
+        var installDir = InstallDirectory.Replace("'", "''");
+        var waitPid = TryGetWaitPid();
+        var waitCommand = waitPid is int pid
+            ? $"while (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 200 }}; "
+            : "Start-Sleep -Seconds 2; ";
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
+            Arguments = $"-NoProfile -WindowStyle Hidden -Command \"{waitCommand}Remove-Item -LiteralPath '{installDir}' -Recurse -Force -ErrorAction SilentlyContinue\"",
+            UseShellExecute = false,
+            CreateNoWindow = true
+        });
+    }
+
+    private static int? TryGetWaitPid()
+    {
+        var args = Environment.GetCommandLineArgs();
+        for (var i = 0; i < args.Length - 1; i++)
+        {
+            if (args[i].Equals("/waitpid", StringComparison.OrdinalIgnoreCase) &&
+                int.TryParse(args[i + 1], out var pid))
+            {
+                return pid;
+            }
+        }
+
+        return null;
     }
 
     private static void CloseRunningOptimizer()

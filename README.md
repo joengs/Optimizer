@@ -40,7 +40,7 @@ That startup option launches the app minimized to the tray after you sign in. Yo
 
 O7 Optimizer checks this GitHub repo for a newer release when it starts. If one is available, a popup offers to download and install it automatically. You can also use **Check for updates** in Settings.
 
-Uninstall from Windows Settings, or run `Uninstall-O7Optimizer.ps1` from the install folder. Your allowlist and settings in AppData are left in place.
+Uninstall from Windows Settings. Your allowlist and settings in AppData are left in place.
 
 ## Requirements
 
