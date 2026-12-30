@@ -44,6 +44,44 @@ public static class SelfTest
             Check("update-version-newer", AppVersion.IsNewer(new Version(1, 2, 0), new Version(1, 1, 0)) &&
                                          !AppVersion.IsNewer(new Version(1, 1, 0), new Version(1, 1, 0)),
                 "Only a higher GitHub release counts as an update.");
+
+            var evenFrames = Enumerable.Range(0, 61).Select(i => i * (1000.0 / 60.0)).ToArray();
+            var evenStats = FrameStatistics.Compute(evenFrames);
+            Check("frame-average-fps", evenStats.Available && Math.Abs(evenStats.AverageFps - 60) < 0.2 && evenStats.StutterCount == 0,
+                evenStats.Available ? $"Average FPS {evenStats.AverageFps:0.00}, stutters {evenStats.StutterCount}." : "Even frame times produced no stats.");
+            var stutterFrames = evenFrames.ToArray();
+            stutterFrames[30] = stutterFrames[29] + 50;
+            for (var i = 31; i < stutterFrames.Length; i++)
+            {
+                stutterFrames[i] = stutterFrames[i - 1] + (1000.0 / 60.0);
+            }
+
+            var stutterStats = FrameStatistics.Compute(stutterFrames);
+            Check("frame-stutter", stutterStats.Available && stutterStats.StutterCount >= 1 && stutterStats.Low1PercentFps < stutterStats.AverageFps,
+                stutterStats.Available
+                    ? $"Stutters {stutterStats.StutterCount}, 1% low {stutterStats.Low1PercentFps:0.00}, average {stutterStats.AverageFps:0.00}."
+                    : "Stutter frame times produced no stats.");
+            Check("frame-unavailable", !FrameStatistics.Compute([0, 16]).Available, "Too few frames report FPS as unavailable.");
+            using (var processorTimes = new ProcessorTimesNative())
+            {
+                var usage = new byte[64];
+                var first = processorTimes.TrySample(usage);
+                Thread.Sleep(200);
+                var second = processorTimes.TrySample(usage);
+                Check("cpu-core-sample", first && second && processorTimes.ProcessorCount == Environment.ProcessorCount,
+                    second ? $"Sampled {processorTimes.ProcessorCount} logical processors." : "Per-processor CPU times were unavailable.");
+            }
+            var benchmarkPath = Path.Combine(tempRoot, "benchmarks.json");
+            var benchmarkStore = new BenchmarkStore(benchmarkPath);
+            benchmarkStore.Save(new BenchmarkComparison
+            {
+                GameName = "Star Citizen",
+                Off = new BenchmarkRun { Mode = "Off", FpsAvailable = true, AverageFps = 40 },
+                On = new BenchmarkRun { Mode = "On", FpsAvailable = true, AverageFps = 48 }
+            });
+            var savedBenchmarks = benchmarkStore.Load();
+            Check("benchmark-store", savedBenchmarks.Count == 1 && savedBenchmarks[0].On.AverageFps == 48,
+                "Benchmark comparisons persist to JSON.");
             loaded.Settings.PhysicalCoresOnly = true;
             loaded.Games[0].PhysicalCoresOnly = false;
             loaded.Games[0].OneCcdOnly = true;

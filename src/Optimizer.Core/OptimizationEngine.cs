@@ -17,6 +17,7 @@ public sealed class OptimizationEngine : IDisposable
     private bool _disposed;
 
     public bool EnableSafetyWatchdog { get; set; } = true;
+    public bool BenchmarkRunning { get; set; }
 
     public OptimizationEngine(ProfileStore? profiles = null, SnapshotStore? snapshots = null, SessionHistoryStore? history = null)
     {
@@ -261,6 +262,34 @@ public sealed class OptimizationEngine : IDisposable
     }
 
     public AllowlistEntry? FindRunningGame() => FindRunningGames().FirstOrDefault();
+
+    public int? FindRunningGameProcessId(AllowlistEntry? game = null)
+    {
+        game ??= FindRunningGame();
+        if (game is null)
+        {
+            return null;
+        }
+
+        var visible = ProcessNative.GetPidsWithVisibleWindows();
+        int? fallback = null;
+        foreach (var process in ProcessNative.EnumerateProcesses())
+        {
+            if (!ProfileStore.IsListed([game], process.Name, process.Path))
+            {
+                continue;
+            }
+
+            if (visible.Contains(process.Id))
+            {
+                return process.Id;
+            }
+
+            fallback ??= process.Id;
+        }
+
+        return fallback;
+    }
 
     public bool GameHasVisibleWindow(AllowlistEntry game)
     {

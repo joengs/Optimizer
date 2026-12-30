@@ -364,7 +364,7 @@ internal static class Program
         using var key = Registry.LocalMachine.CreateSubKey(UninstallKey)
             ?? throw new InvalidOperationException("Could not register O7 Optimizer with Windows uninstall.");
         key.SetValue("DisplayName", "O7 Optimizer");
-        key.SetValue("DisplayVersion", typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "1.1.2");
+        key.SetValue("DisplayVersion", typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "1.3.0");
         key.SetValue("Publisher", "O7 Optimizer");
         key.SetValue("DisplayIcon", exe);
         key.SetValue("InstallLocation", InstallDirectory);

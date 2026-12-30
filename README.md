@@ -54,6 +54,8 @@ Uninstall from Windows Settings. Your allowlist and settings in AppData are left
 2. Open **Games** and add the game executables that should trigger auto-boost.
 3. Add every app you still need, then switch to **Game Mode**. Auto Game Mode is off by default.
 4. Switch back to **Idle** from the window or the tray icon when you are done.
+5. Open **Benchmark** to measure the same listed game with Game Mode off, then on. Stay in the same place in both halves.
+6. Open **Performance** and press **Start tracking** to watch each logical processor. Tracking stays off until you start it.
 
 If the mouse or keyboard stops responding, press **Ctrl+Shift+F12**.
 
@@ -71,6 +73,7 @@ Game Mode:
 - Shows dedicated VRAM use
 - Watches for new background processes and suspends those too
 - Saves each Game Mode session and the apps that were suspended, viewable on the History page
+- Can compare Game Mode Off vs On for a listed game on the Benchmark page, including FPS, stutter, CPU, RAM, and VRAM
 
 Game Mode also keeps these running:
 

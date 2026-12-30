@@ -16,7 +16,11 @@ public partial class MainWindow : Window
     private readonly OptimizationEngine _engine;
     private readonly GameWatcher _watcher;
     private readonly SystemMetricsNative _metrics = new();
+    private readonly ProcessorTimesNative _processorTimes = new();
     private readonly DispatcherTimer _refreshTimer;
+    private readonly DispatcherTimer _cpuTimer;
+    private readonly byte[] _cpuUsage = new byte[64];
+    private bool _cpuTracking;
     private readonly Forms.NotifyIcon _tray;
     private readonly System.Drawing.Icon _trayIcon;
     private bool _settingsReady;
@@ -26,6 +30,9 @@ public partial class MainWindow : Window
     private int _shownSuspendedCount = -1;
     private bool _companionPromptOpen;
     private readonly HashSet<string> _promptedCompanions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly BenchmarkStore _benchmarks = new();
+    private CancellationTokenSource? _benchmarkCancel;
+    private bool _benchmarkBusy;
 
     public MainWindow(OptimizationEngine engine, GameWatcher watcher, string startupMessage)
     {
@@ -64,6 +71,11 @@ public partial class MainWindow : Window
         };
         _refreshTimer.Start();
 
+        _cpuTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _cpuTimer.Tick += (_, _) => SampleCpuChart();
+        var topology = CpuTopologyNative.Read();
+        CpuChart.SetProcessors(Math.Max(topology.LogicalProcessorCount, Environment.ProcessorCount), topology.Processors);
+
         _trayIcon = LoadTrayIcon();
         _tray = new Forms.NotifyIcon
         {
@@ -86,6 +98,7 @@ public partial class MainWindow : Window
         RefreshProcessGrid();
         RefreshSuspendedList();
         RefreshHistory();
+        RefreshBenchmarkHistory();
         SourceInitialized += (_, _) =>
         {
             var handle = new WindowInteropHelper(this).Handle;
@@ -122,11 +135,14 @@ public partial class MainWindow : Window
             Hide();
         }
 
+        UpdateCpuTimer();
         base.OnStateChanged(e);
     }
 
     protected override void OnClosing(CancelEventArgs e)
     {
+        _benchmarkCancel?.Cancel();
+        _cpuTimer.Stop();
         _refreshTimer.Stop();
         _tray.Visible = false;
         _tray.Dispose();
@@ -140,10 +156,12 @@ public partial class MainWindow : Window
         }
 
         _metrics.Dispose();
+        _processorTimes.Dispose();
         base.OnClosing(e);
     }
 
     private void ShowDashboard_Click(object sender, RoutedEventArgs e) => ShowPage(DashboardPage);
+    private void ShowPerformance_Click(object sender, RoutedEventArgs e) => ShowPage(PerformancePage);
     private void ShowAllowlist_Click(object sender, RoutedEventArgs e) => ShowPage(AllowlistPage);
     private void ShowGames_Click(object sender, RoutedEventArgs e) => ShowPage(GamesPage);
     private void ShowProcesses_Click(object sender, RoutedEventArgs e)
@@ -161,11 +179,16 @@ public partial class MainWindow : Window
         ShowPage(HistoryPage);
         RefreshHistory();
     }
+    private void ShowBenchmark_Click(object sender, RoutedEventArgs e)
+    {
+        ShowPage(BenchmarkPage);
+        RefreshBenchmarkHistory();
+    }
     private void ShowSettings_Click(object sender, RoutedEventArgs e) => ShowPage(SettingsPage);
 
     private void ModeToggle_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
-        if (_modeBusy)
+        if (_modeBusy || _benchmarkBusy)
         {
             return;
         }
@@ -578,17 +601,71 @@ public partial class MainWindow : Window
     private void ShowPage(UIElement page)
     {
         DashboardPage.Visibility = Visibility.Collapsed;
+        PerformancePage.Visibility = Visibility.Collapsed;
         AllowlistPage.Visibility = Visibility.Collapsed;
         GamesPage.Visibility = Visibility.Collapsed;
         ProcessesPage.Visibility = Visibility.Collapsed;
         SuspendedPage.Visibility = Visibility.Collapsed;
         HistoryPage.Visibility = Visibility.Collapsed;
+        BenchmarkPage.Visibility = Visibility.Collapsed;
         SettingsPage.Visibility = Visibility.Collapsed;
         page.Visibility = Visibility.Visible;
+        UpdateCpuTimer();
+    }
+
+    private void CpuTracking_Click(object sender, RoutedEventArgs e)
+    {
+        _cpuTracking = !_cpuTracking;
+        CpuChart.SetTracking(_cpuTracking);
+        CpuTrackingButton.Content = _cpuTracking ? "Stop tracking" : "Start tracking";
+        PerformanceStatus.Text = _cpuTracking
+            ? "Tracking each logical processor once a second. Cyan is a physical-core thread. Grey is the SMT sibling."
+            : "Tracking is off. Start it to draw each logical processor once a second, like Task Manager. Cyan is a physical-core thread. Grey is the SMT sibling.";
+        if (_cpuTracking)
+        {
+            _processorTimes.Reset();
+            SampleCpuChart();
+        }
+
+        UpdateCpuTimer();
+    }
+
+    private void UpdateCpuTimer()
+    {
+        var shouldRun = _cpuTracking &&
+                        PerformancePage.Visibility == Visibility.Visible &&
+                        WindowState != WindowState.Minimized &&
+                        IsVisible;
+        if (shouldRun)
+        {
+            if (!_cpuTimer.IsEnabled)
+            {
+                _cpuTimer.Start();
+            }
+        }
+        else
+        {
+            _cpuTimer.Stop();
+        }
+    }
+
+    private void SampleCpuChart()
+    {
+        if (!_cpuTracking || !_processorTimes.TrySample(_cpuUsage))
+        {
+            return;
+        }
+
+        CpuChart.AddSample(_cpuUsage.AsSpan(0, _processorTimes.ProcessorCount));
     }
 
     private void RestoreNow()
     {
+        if (_benchmarkBusy)
+        {
+            _benchmarkCancel?.Cancel();
+        }
+
         var result = _engine.Restore();
         HeaderStatus.Text = result.Message;
         NotesList.ItemsSource = result.Notes;
@@ -677,6 +754,191 @@ public partial class MainWindow : Window
         Show();
         WindowState = WindowState.Normal;
         Activate();
+        UpdateCpuTimer();
+    }
+
+    private async void StartBenchmark_Click(object sender, RoutedEventArgs e)
+    {
+        if (_benchmarkBusy)
+        {
+            return;
+        }
+
+        var game = _engine.FindRunningGame();
+        if (game is null)
+        {
+            BenchmarkStatus.Text = "Start a listed game before running the benchmark.";
+            return;
+        }
+
+        if (!_engine.GameHasVisibleWindow(game))
+        {
+            BenchmarkStatus.Text = "Wait until the game window is open, then start the benchmark.";
+            return;
+        }
+
+        _benchmarkBusy = true;
+        _benchmarkCancel = new CancellationTokenSource();
+        StartBenchmarkButton.IsEnabled = false;
+        CancelBenchmarkButton.IsEnabled = true;
+        StayInGameModeBox.IsEnabled = false;
+        ModeToggle.IsHitTestVisible = false;
+        BenchmarkNotes.Text = "";
+        try
+        {
+            var runner = new BenchmarkRunner(_engine, _benchmarks);
+            var progress = new Progress<BenchmarkProgress>(update =>
+            {
+                BenchmarkStatus.Text = update.SecondsRemaining > 0
+                    ? $"{update.Phase}: {update.SecondsRemaining}s remaining"
+                    : update.Phase;
+                BenchmarkDetail.Text = update.Detail;
+                HeaderStatus.Text = BenchmarkStatus.Text;
+            });
+            var stayInGameMode = StayInGameModeBox.IsChecked == true;
+            var comparison = await runner.RunAsync(stayInGameMode, progress, _benchmarkCancel.Token);
+            ShowBenchmarkComparison(comparison);
+            RefreshBenchmarkHistory(comparison.Id);
+            RefreshDashboard();
+            RefreshSuspendedList();
+            RefreshHistory();
+        }
+        catch (OperationCanceledException)
+        {
+            BenchmarkStatus.Text = "Benchmark cancelled.";
+            BenchmarkDetail.Text = "The unfinished run was not saved.";
+        }
+        catch (Exception ex)
+        {
+            BenchmarkStatus.Text = "Benchmark stopped.";
+            BenchmarkDetail.Text = ex.Message;
+        }
+        finally
+        {
+            _benchmarkCancel.Dispose();
+            _benchmarkCancel = null;
+            _benchmarkBusy = false;
+            StartBenchmarkButton.IsEnabled = true;
+            CancelBenchmarkButton.IsEnabled = false;
+            StayInGameModeBox.IsEnabled = true;
+            ModeToggle.IsHitTestVisible = true;
+            RefreshDashboard();
+        }
+    }
+
+    private void CancelBenchmark_Click(object sender, RoutedEventArgs e) => _benchmarkCancel?.Cancel();
+
+    private void BenchmarkHistoryBox_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (BenchmarkHistoryBox.SelectedItem is BenchmarkComparison comparison)
+        {
+            ShowBenchmarkComparison(comparison);
+        }
+    }
+
+    private void RefreshBenchmarkHistory(Guid? selectedId = null)
+    {
+        var items = _benchmarks.Load();
+        BenchmarkHistoryBox.ItemsSource = items;
+        if (items.Count == 0)
+        {
+            BenchmarkGrid.ItemsSource = null;
+            BenchmarkNotes.Text = "";
+            BenchmarkResultTitle.Text = "Off vs On";
+            return;
+        }
+
+        var selected = selectedId is Guid id
+            ? items.FirstOrDefault(item => item.Id == id) ?? items[0]
+            : items[0];
+        BenchmarkHistoryBox.SelectedItem = selected;
+        ShowBenchmarkComparison(selected);
+    }
+
+    private void ShowBenchmarkComparison(BenchmarkComparison comparison)
+    {
+        BenchmarkResultTitle.Text = comparison.DisplayName;
+        BenchmarkNotes.Text = comparison.Notes ?? "Stay in the same scene for a fair comparison. Results stay on this PC.";
+        BenchmarkGrid.ItemsSource = new[]
+        {
+            FpsRow("Average FPS", comparison.Off.FpsAvailable, comparison.On.FpsAvailable, comparison.Off.AverageFps, comparison.On.AverageFps, higherIsBetter: true),
+            FpsRow("1% low FPS", comparison.Off.FpsAvailable, comparison.On.FpsAvailable, comparison.Off.Low1PercentFps, comparison.On.Low1PercentFps, higherIsBetter: true),
+            FpsRow("0.1% low FPS", comparison.Off.FpsAvailable, comparison.On.FpsAvailable, comparison.Off.Low01PercentFps, comparison.On.Low01PercentFps, higherIsBetter: true),
+            FpsRow("Average frame time", comparison.Off.FpsAvailable, comparison.On.FpsAvailable, comparison.Off.AverageFrameTimeMs, comparison.On.AverageFrameTimeMs, higherIsBetter: false, " ms"),
+            StutterRow(comparison),
+            NumberRow("CPU percent", comparison.Off.AverageCpuPercent, comparison.On.AverageCpuPercent, "%", higherIsBetter: false),
+            NumberRow("Available RAM", comparison.Off.AverageAvailableRamMb, comparison.On.AverageAvailableRamMb, " MB", higherIsBetter: true),
+            NumberRow("Dedicated VRAM used", comparison.Off.AverageVramUsedMb, comparison.On.AverageVramUsedMb, " MB", higherIsBetter: false)
+        };
+    }
+
+    private static BenchmarkKpiRow FpsRow(string name, bool offAvailable, bool onAvailable, double off, double on, bool higherIsBetter, string suffix = "")
+    {
+        if (!offAvailable || !onAvailable)
+        {
+            return new BenchmarkKpiRow
+            {
+                Name = name,
+                Off = offAvailable ? FormatNumber(off, suffix) : "Unavailable",
+                On = onAvailable ? FormatNumber(on, suffix) : "Unavailable",
+                Change = "Unavailable"
+            };
+        }
+
+        return NumberRow(name, off, on, suffix, higherIsBetter);
+    }
+
+    private static BenchmarkKpiRow StutterRow(BenchmarkComparison comparison)
+    {
+        if (!comparison.Off.FpsAvailable || !comparison.On.FpsAvailable)
+        {
+            return new BenchmarkKpiRow
+            {
+                Name = "Stutter count",
+                Off = comparison.Off.FpsAvailable ? comparison.Off.StutterCount.ToString() : "Unavailable",
+                On = comparison.On.FpsAvailable ? comparison.On.StutterCount.ToString() : "Unavailable",
+                Change = "Unavailable"
+            };
+        }
+
+        return NumberRow("Stutter count", comparison.Off.StutterCount, comparison.On.StutterCount, "", higherIsBetter: false);
+    }
+
+    private static BenchmarkKpiRow NumberRow(string name, double off, double on, string suffix, bool higherIsBetter)
+    {
+        var delta = on - off;
+        var better = higherIsBetter ? delta > 0.05 : delta < -0.05;
+        var worse = higherIsBetter ? delta < -0.05 : delta > 0.05;
+        var change = Math.Abs(delta) < 0.05 ? "No change" : $"{(delta > 0 ? "+" : "")}{FormatNumber(delta, suffix)}";
+        if (better)
+        {
+            change += " better";
+        }
+        else if (worse)
+        {
+            change += " worse";
+        }
+
+        return new BenchmarkKpiRow
+        {
+            Name = name,
+            Off = FormatNumber(off, suffix),
+            On = FormatNumber(on, suffix),
+            Change = change
+        };
+    }
+
+    private static string FormatNumber(double value, string suffix) =>
+        suffix == " ms" || suffix == "%" || suffix == " MB"
+            ? $"{value:0.0}{suffix}"
+            : $"{value:0.00}{suffix}";
+
+    private sealed class BenchmarkKpiRow
+    {
+        public string Name { get; init; } = "";
+        public string Off { get; init; } = "";
+        public string On { get; init; } = "";
+        public string Change { get; init; } = "";
     }
 
 }

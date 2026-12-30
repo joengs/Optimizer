@@ -43,6 +43,11 @@ public sealed class GameWatcher : IDisposable
     {
         try
         {
+            if (_engine.BenchmarkRunning)
+            {
+                return;
+            }
+
             var profile = _engine.Profile;
             var runningGame = _engine.FindRunningGame();
             if (runningGame is not null)

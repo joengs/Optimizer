@@ -101,6 +101,22 @@ internal static class NativeMethods
     [DllImport("ntdll.dll")]
     public static extern int NtSetSystemInformation(int systemInformationClass, ref int systemInformation, int systemInformationLength);
 
+    [DllImport("ntdll.dll")]
+    public static extern int NtQuerySystemInformation(int systemInformationClass, IntPtr systemInformation, int systemInformationLength, out int returnLength);
+
+    public const int SystemProcessorPerformanceInformation = 8;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ProcessorPerformanceInformation
+    {
+        public long IdleTime;
+        public long KernelTime;
+        public long UserTime;
+        public long DpcTime;
+        public long InterruptTime;
+        public uint InterruptCount;
+    }
+
     [DllImport("dxgi.dll")]
     public static extern int CreateDXGIFactory1(ref Guid riid, out IntPtr factory);
 
