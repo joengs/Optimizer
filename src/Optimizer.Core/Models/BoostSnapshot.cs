@@ -57,6 +57,33 @@ public sealed class ServiceRecord
     public bool WasRunning { get; set; }
 }
 
+public sealed class MemoryPriorityRecord
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+    public DateTime? StartTimeUtc { get; set; }
+    public uint MemoryPriority { get; set; }
+}
+
+public sealed class RegistryValueRecord
+{
+    public string KeyPath { get; set; } = "";
+    public string ValueName { get; set; } = "";
+    public string? PreviousValue { get; set; }
+    public bool HadValue { get; set; }
+}
+
+public sealed class NvidiaPowerRecord
+{
+    public string KeyPath { get; set; } = "";
+    public int? PerfLevelSrc { get; set; }
+    public int? PowerMizerEnable { get; set; }
+    public int? PowerMizerLevel { get; set; }
+    public int? PowerMizerLevelAc { get; set; }
+    public bool PersistenceWasEnabled { get; set; }
+    public bool ChangedPersistence { get; set; }
+}
+
 public sealed class BoostSnapshot
 {
     public Guid SessionId { get; set; } = Guid.NewGuid();
@@ -67,5 +94,12 @@ public sealed class BoostSnapshot
     public List<PriorityRecord> Priorities { get; set; } = [];
     public List<AffinityRecord> Affinities { get; set; } = [];
     public List<ServiceRecord> Services { get; set; } = [];
+    public List<MemoryPriorityRecord> MemoryPriorities { get; set; } = [];
+    public List<RegistryValueRecord> RegistryValues { get; set; } = [];
+    public NvidiaPowerRecord? NvidiaPower { get; set; }
+    public bool TimerResolutionRequested { get; set; }
+    public Guid? ParkingScheme { get; set; }
+    public uint? PreviousMinCoresAc { get; set; }
+    public uint? PreviousMinCoresDc { get; set; }
     public List<string> Notes { get; set; } = [];
 }

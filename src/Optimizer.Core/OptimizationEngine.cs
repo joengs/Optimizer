@@ -14,6 +14,7 @@ public sealed class OptimizationEngine : IDisposable
     private readonly System.Timers.Timer _guardTimer;
     private OptimizerProfile _profile;
     private BoostSnapshot? _active;
+    private DateTime _lastRetrimUtc = DateTime.MinValue;
     private bool _disposed;
 
     public bool EnableSafetyWatchdog { get; set; } = true;
@@ -115,6 +116,7 @@ public sealed class OptimizationEngine : IDisposable
             {
                 ResumeNewlyAllowedLocked();
                 ApplyGameCpuMasks(_active, _active.Notes);
+                ApplyBackgroundCpuMasks(_active, _active.Notes);
                 _snapshots.Save(_active);
             }
         }
@@ -172,10 +174,16 @@ public sealed class OptimizationEngine : IDisposable
             try
             {
                 ApplyPowerPlan(notes);
+                ApplyCoreParking(snapshot, notes);
+                ApplyTimerResolution(snapshot, notes);
                 BoostGameProcesses(snapshot, notes);
+                ApplyBackgroundCpuMasks(snapshot, notes);
+                ApplyGameMemoryPriority(snapshot, notes);
+                ApplyGpuPreferences(snapshot, notes);
                 PauseServices(snapshot, notes);
                 SuspendBackground(snapshot, notes);
                 CleanMemoryLocked(notes);
+                _lastRetrimUtc = DateTime.UtcNow;
                 _snapshots.Save(snapshot);
                 _history.SaveFromSnapshot(snapshot);
                 _guardTimer.Start();
@@ -344,7 +352,16 @@ public sealed class OptimizationEngine : IDisposable
             var notes = new List<string>();
             var added = SuspendBackground(_active, notes);
             var affinityAdded = ApplyGameCpuMasks(_active, notes);
-            if (added == 0 && affinityAdded == 0)
+            affinityAdded += ApplyBackgroundCpuMasks(_active, notes);
+            var retrimmed = false;
+            if (_profile.Settings.RetrimSuspended && DateTime.UtcNow - _lastRetrimUtc >= TimeSpan.FromSeconds(30))
+            {
+                CleanMemoryLocked(notes, purgeStandby: false);
+                _lastRetrimUtc = DateTime.UtcNow;
+                retrimmed = true;
+            }
+
+            if (added == 0 && affinityAdded == 0 && !retrimmed)
             {
                 return;
             }
@@ -361,7 +378,7 @@ public sealed class OptimizationEngine : IDisposable
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private void CleanMemoryLocked(List<string> notes)
+    private void CleanMemoryLocked(List<string> notes, bool purgeStandby = true)
     {
         PrivilegeHelper.TryEnableMemoryPrivileges();
         var before = MemoryNative.GetAvailablePhysicalBytes();
@@ -395,7 +412,8 @@ public sealed class OptimizationEngine : IDisposable
             }
         }
 
-        var standby = MemoryNative.TryPurgeStandbyList(out var standbyError);
+        string? standbyError = null;
+        var standby = purgeStandby && MemoryNative.TryPurgeStandbyList(out standbyError);
         var after = MemoryNative.GetAvailablePhysicalBytes();
         GpuMemorySample gpu;
         using (var reader = new GpuMemoryNative())
@@ -404,9 +422,12 @@ public sealed class OptimizationEngine : IDisposable
         }
 
         notes.Add($"Trimmed RAM for {trimmed} background processes. Available RAM {FormatBytes(before)} -> {FormatBytes(after)}.");
-        notes.Add(standby
-            ? "Purged standby memory."
-            : standbyError ?? "Could not purge standby memory.");
+        if (purgeStandby)
+        {
+            notes.Add(standby
+                ? "Purged standby memory."
+                : standbyError ?? "Could not purge standby memory.");
+        }
         notes.Add(gpu.DedicatedTotalBytes == 0
             ? "Dedicated VRAM usage is unavailable."
             : $"Dedicated VRAM in use: {FormatBytes(gpu.DedicatedUsedBytes)} of {FormatBytes(gpu.DedicatedTotalBytes)} on {gpu.AdapterName}. Background GPU apps stay suspended in Game Mode; Windows does not let another process empty their video memory.");
@@ -424,6 +445,227 @@ public sealed class OptimizationEngine : IDisposable
         }
 
         return $"{bytes / (1024d * 1024):0} MB";
+    }
+
+    private void ApplyCoreParking(BoostSnapshot snapshot, List<string> notes)
+    {
+        if (!_profile.Settings.DisableCoreParking)
+        {
+            return;
+        }
+
+        var scheme = PowerNative.GetActiveScheme();
+        if (scheme is null || !PowerNative.TryReadMinCores(scheme.Value, out var ac, out var dc))
+        {
+            notes.Add("Could not read processor core parking values.");
+            return;
+        }
+
+        snapshot.ParkingScheme = scheme;
+        snapshot.PreviousMinCoresAc = ac;
+        snapshot.PreviousMinCoresDc = dc;
+        if (!PowerNative.TryWriteMinCores(scheme.Value, 100, 100, out var error))
+        {
+            notes.Add(error ?? "Could not disable core parking.");
+            return;
+        }
+
+        notes.Add("Disabled processor core parking for Game Mode.");
+    }
+
+    private void ApplyTimerResolution(BoostSnapshot snapshot, List<string> notes)
+    {
+        if (!_profile.Settings.UseHighTimerResolution)
+        {
+            return;
+        }
+
+        if (!TimerNative.TryRequestOneMillisecond(out _, out var error))
+        {
+            notes.Add(error ?? "Could not request 1 ms timer resolution.");
+            return;
+        }
+
+        snapshot.TimerResolutionRequested = true;
+        notes.Add("Requested 1 ms timer resolution.");
+    }
+
+    private int ApplyBackgroundCpuMasks(BoostSnapshot snapshot, List<string> notes)
+    {
+        if (!_profile.Settings.IsolateBackgroundCores)
+        {
+            return 0;
+        }
+
+        var topology = CpuTopologyNative.Read();
+        var game = FindRunningGame() ?? _profile.Games.FirstOrDefault();
+        var choice = GameCpuPolicy.Resolve(_profile, game);
+        var gameMask = choice.AnyEnabled
+            ? topology.BuildGameMask(choice.PhysicalCoresOnly, choice.OneCcdOnly)
+            : topology.AllProcessorsMask;
+        var backgroundMask = topology.AllProcessorsMask & ~gameMask;
+        if (gameMask == 0 || gameMask == topology.AllProcessorsMask || backgroundMask == 0)
+        {
+            return 0;
+        }
+
+        var already = snapshot.Affinities.Select(record => record.Id).ToHashSet();
+        var added = 0;
+        foreach (var process in ProcessNative.EnumerateProcesses())
+        {
+            if (!_inspector.IsBackgroundCpuTarget(process, _profile))
+            {
+                continue;
+            }
+
+            if (already.Contains(process.Id) &&
+                ProcessNative.TryGetAffinityMask(process.Id, out var currentMask) &&
+                currentMask == backgroundMask)
+            {
+                continue;
+            }
+
+            if (!ProcessNative.TryGetAffinityMask(process.Id, out var previous))
+            {
+                previous = topology.AllProcessorsMask;
+            }
+
+            if (!ProcessNative.TrySetAffinityMask(process.Id, backgroundMask, out _))
+            {
+                continue;
+            }
+
+            if (!already.Contains(process.Id))
+            {
+                snapshot.Affinities.Add(new AffinityRecord
+                {
+                    Id = process.Id,
+                    Name = process.Name,
+                    StartTimeUtc = process.StartTimeUtc,
+                    Mask = previous
+                });
+                already.Add(process.Id);
+            }
+
+            added++;
+        }
+
+        if (added > 0)
+        {
+            notes.Add($"Kept {added} background apps off the game cores (mask 0x{backgroundMask:X}).");
+        }
+
+        return added;
+    }
+
+    private void ApplyGameMemoryPriority(BoostSnapshot snapshot, List<string> notes)
+    {
+        if (!_profile.Settings.KeepGameInRam)
+        {
+            return;
+        }
+
+        var kept = 0;
+        foreach (var process in ProcessNative.EnumerateProcesses())
+        {
+            if (!ProfileStore.IsListed(_profile.Games, process.Name, process.Path))
+            {
+                continue;
+            }
+
+            if (!GameMemoryNative.TryKeepWorkingSet(process.Id, out var previous, out var error))
+            {
+                notes.Add(error ?? $"Could not keep {process.Name} in RAM.");
+                continue;
+            }
+
+            snapshot.MemoryPriorities.Add(new MemoryPriorityRecord
+            {
+                Id = process.Id,
+                Name = process.Name,
+                StartTimeUtc = process.StartTimeUtc,
+                MemoryPriority = previous
+            });
+            kept++;
+        }
+
+        if (kept > 0)
+        {
+            notes.Add("Kept the game working set in RAM.");
+        }
+    }
+
+    private void ApplyGpuPreferences(BoostSnapshot snapshot, List<string> notes)
+    {
+        foreach (var game in _profile.Games)
+        {
+            if (string.IsNullOrWhiteSpace(game.FullPath))
+            {
+                continue;
+            }
+
+            if (_profile.Settings.PreferHighPerformanceGpu)
+            {
+                if (GpuPreferenceNative.TryPreferHighPerformance(game.FullPath, out var previousGpu, out var hadGpu, out var gpuError))
+                {
+                    snapshot.RegistryValues.Add(new RegistryValueRecord
+                    {
+                        KeyPath = GpuPreferenceNative.KeyPath,
+                        ValueName = game.FullPath,
+                        PreviousValue = previousGpu,
+                        HadValue = hadGpu
+                    });
+                    notes.Add($"Preferred the high-performance GPU for {game.DisplayName}.");
+                }
+                else if (!string.IsNullOrWhiteSpace(gpuError))
+                {
+                    notes.Add(gpuError);
+                }
+            }
+
+            if (_profile.Settings.DisableFullscreenOptimizations)
+            {
+                if (FullscreenCompatNative.TryDisableOptimizations(game.FullPath, out var previousLayers, out var hadLayers, out var layersError))
+                {
+                    snapshot.RegistryValues.Add(new RegistryValueRecord
+                    {
+                        KeyPath = FullscreenCompatNative.KeyPath,
+                        ValueName = game.FullPath,
+                        PreviousValue = previousLayers,
+                        HadValue = hadLayers
+                    });
+                    notes.Add($"Disabled fullscreen optimizations for {game.DisplayName}.");
+                }
+                else if (!string.IsNullOrWhiteSpace(layersError))
+                {
+                    notes.Add(layersError);
+                }
+            }
+        }
+
+        if (!_profile.Settings.NvidiaMaxPerformance)
+        {
+            return;
+        }
+
+        if (NvidiaPowerNative.TryEnableMaxPerformance(out var state, out var error) && state is not null)
+        {
+            snapshot.NvidiaPower = new NvidiaPowerRecord
+            {
+                KeyPath = state.KeyPath,
+                PerfLevelSrc = state.PerfLevelSrc,
+                PowerMizerEnable = state.PowerMizerEnable,
+                PowerMizerLevel = state.PowerMizerLevel,
+                PowerMizerLevelAc = state.PowerMizerLevelAc,
+                PersistenceWasEnabled = state.PersistenceWasEnabled,
+                ChangedPersistence = state.ChangedPersistence
+            };
+            notes.Add("Asked NVIDIA for maximum performance.");
+        }
+        else
+        {
+            notes.Add(error ?? "NVIDIA maximum performance mode was unavailable.");
+        }
     }
 
     private void ApplyPowerPlan(List<string> notes)
@@ -718,6 +960,54 @@ public sealed class OptimizationEngine : IDisposable
                 ok = false;
                 notes.Add($"Could not restore CPU affinity for {affinity.Name} ({affinity.Id}): {error}");
             }
+        }
+
+        foreach (var memory in snapshot.MemoryPriorities)
+        {
+            if (!ProcessNative.ProcessMatches(memory.Id, memory.Name, memory.StartTimeUtc))
+            {
+                continue;
+            }
+
+            GameMemoryNative.TryRestoreMemoryPriority(memory.Id, memory.MemoryPriority, out _);
+        }
+
+        foreach (var value in snapshot.RegistryValues)
+        {
+            if (value.KeyPath == GpuPreferenceNative.KeyPath)
+            {
+                GpuPreferenceNative.Restore(value.ValueName, value.PreviousValue, value.HadValue);
+            }
+            else if (value.KeyPath == FullscreenCompatNative.KeyPath)
+            {
+                FullscreenCompatNative.Restore(value.ValueName, value.PreviousValue, value.HadValue);
+            }
+        }
+
+        if (snapshot.NvidiaPower is not null)
+        {
+            NvidiaPowerNative.Restore(new NvidiaPowerState
+            {
+                KeyPath = snapshot.NvidiaPower.KeyPath,
+                PerfLevelSrc = snapshot.NvidiaPower.PerfLevelSrc,
+                PowerMizerEnable = snapshot.NvidiaPower.PowerMizerEnable,
+                PowerMizerLevel = snapshot.NvidiaPower.PowerMizerLevel,
+                PowerMizerLevelAc = snapshot.NvidiaPower.PowerMizerLevelAc,
+                PersistenceWasEnabled = snapshot.NvidiaPower.PersistenceWasEnabled,
+                ChangedPersistence = snapshot.NvidiaPower.ChangedPersistence
+            });
+        }
+
+        if (snapshot.TimerResolutionRequested)
+        {
+            TimerNative.Release();
+        }
+
+        if (snapshot.ParkingScheme is Guid parkingScheme &&
+            snapshot.PreviousMinCoresAc is uint previousAc &&
+            snapshot.PreviousMinCoresDc is uint previousDc)
+        {
+            PowerNative.TryWriteMinCores(parkingScheme, previousAc, previousDc, out _);
         }
 
         foreach (var service in snapshot.Services.Where(s => s.WasRunning))

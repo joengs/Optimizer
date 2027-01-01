@@ -69,6 +69,9 @@ Game Mode:
 - Optionally pauses Windows Search and SysMain
 - Optionally keeps listed games, launchers, and game-folder helpers on physical CPU cores only, one CCD, or both
 - Lets each game override those general CPU settings
+- Optionally keeps background apps off the game cores, disables core parking, and requests 1 ms timer resolution
+- Optionally keeps the game working set in RAM and re-trims suspended apps every 30 seconds
+- Optionally prefers the high-performance GPU, asks NVIDIA for maximum performance, and disables fullscreen optimizations for listed games
 - Trims RAM from suspended background apps and clears standby memory
 - Shows dedicated VRAM use
 - Watches for new background processes and suspends those too
@@ -91,6 +94,14 @@ Windows cannot disable SMT itself. Physical cores only is a software stand-in fo
 - Pause SysMain in Game Mode
 - Use physical CPU cores only in Game Mode
 - Keep the game on one CCD in Game Mode
+- Keep background apps off the game cores in Game Mode
+- Disable core parking in Game Mode
+- Use 1 ms timer resolution in Game Mode
+- Keep the game working set in RAM in Game Mode
+- Re-trim suspended apps every 30 seconds in Game Mode
+- Prefer the high-performance GPU for listed games
+- Ask NVIDIA for maximum performance in Game Mode
+- Disable fullscreen optimizations for listed games
 - Start O7 Optimizer when Windows starts
 
 Minimize the window to keep Game Mode running from the tray. Closing the window switches back to Idle.

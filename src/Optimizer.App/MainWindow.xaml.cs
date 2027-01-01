@@ -286,6 +286,14 @@ public partial class MainWindow : Window
         profile.Settings.PauseSysMain = PauseSysMainBox.IsChecked == true;
         profile.Settings.PhysicalCoresOnly = PhysicalCoresBox.IsChecked == true;
         profile.Settings.OneCcdOnly = OneCcdBox.IsChecked == true;
+        profile.Settings.IsolateBackgroundCores = IsolateBackgroundBox.IsChecked == true;
+        profile.Settings.DisableCoreParking = DisableCoreParkingBox.IsChecked == true;
+        profile.Settings.UseHighTimerResolution = HighTimerBox.IsChecked == true;
+        profile.Settings.KeepGameInRam = KeepGameInRamBox.IsChecked == true;
+        profile.Settings.RetrimSuspended = RetrimSuspendedBox.IsChecked == true;
+        profile.Settings.PreferHighPerformanceGpu = PreferGpuBox.IsChecked == true;
+        profile.Settings.NvidiaMaxPerformance = NvidiaMaxBox.IsChecked == true;
+        profile.Settings.DisableFullscreenOptimizations = FullscreenOptBox.IsChecked == true;
         profile.Settings.CheckForUpdates = CheckForUpdatesBox.IsChecked == true;
         var startWithWindows = StartWithWindowsBox.IsChecked == true;
         if (profile.Settings.StartWithWindows != startWithWindows)
@@ -507,6 +515,14 @@ public partial class MainWindow : Window
         PauseSysMainBox.IsChecked = profile.Settings.PauseSysMain;
         PhysicalCoresBox.IsChecked = profile.Settings.PhysicalCoresOnly;
         OneCcdBox.IsChecked = profile.Settings.OneCcdOnly;
+        IsolateBackgroundBox.IsChecked = profile.Settings.IsolateBackgroundCores;
+        DisableCoreParkingBox.IsChecked = profile.Settings.DisableCoreParking;
+        HighTimerBox.IsChecked = profile.Settings.UseHighTimerResolution;
+        KeepGameInRamBox.IsChecked = profile.Settings.KeepGameInRam;
+        RetrimSuspendedBox.IsChecked = profile.Settings.RetrimSuspended;
+        PreferGpuBox.IsChecked = profile.Settings.PreferHighPerformanceGpu;
+        NvidiaMaxBox.IsChecked = profile.Settings.NvidiaMaxPerformance;
+        FullscreenOptBox.IsChecked = profile.Settings.DisableFullscreenOptimizations;
         StartWithWindowsBox.IsChecked = profile.Settings.StartWithWindows || StartupTask.IsEnabled();
         CheckForUpdatesBox.IsChecked = profile.Settings.CheckForUpdates;
         VersionLabel.Text = $"Version {AppVersion.CurrentText}";

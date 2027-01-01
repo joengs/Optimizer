@@ -113,6 +113,26 @@ public sealed class ProcessInspector
         return true;
     }
 
+    public bool IsBackgroundCpuTarget(NativeProcessInfo process, OptimizerProfile profile)
+    {
+        if (process.Id == Environment.ProcessId || IsGameCpuTarget(process, profile))
+        {
+            return false;
+        }
+
+        if (ProfileStore.IsListed(profile.Allowlist, process.Name, process.Path))
+        {
+            return true;
+        }
+
+        if (ProtectedProcessCatalog.IsProtected(process.Id, process.Name, process.Path, process.SessionId))
+        {
+            return false;
+        }
+
+        return MustKeepRunning(process.Name, process.Path);
+    }
+
     public bool IsGameCpuTarget(NativeProcessInfo process, OptimizerProfile profile)
     {
         if (process.Id == Environment.ProcessId)

@@ -39,6 +39,55 @@ public static class SelfTest
             loaded.Settings.StartWithWindows = true;
             store.Save(loaded);
             Check("startup-setting", store.Load().Settings.StartWithWindows, "Start with Windows persists in the profile.");
+            loaded.Settings.IsolateBackgroundCores = true;
+            loaded.Settings.DisableCoreParking = true;
+            loaded.Settings.UseHighTimerResolution = true;
+            loaded.Settings.KeepGameInRam = true;
+            loaded.Settings.RetrimSuspended = true;
+            loaded.Settings.PreferHighPerformanceGpu = true;
+            loaded.Settings.NvidiaMaxPerformance = true;
+            loaded.Settings.DisableFullscreenOptimizations = true;
+            store.Save(loaded);
+            var fpsSettings = store.Load().Settings;
+            Check("fps-settings-roundtrip",
+                fpsSettings.IsolateBackgroundCores && fpsSettings.DisableCoreParking && fpsSettings.UseHighTimerResolution &&
+                fpsSettings.KeepGameInRam && fpsSettings.RetrimSuspended && fpsSettings.PreferHighPerformanceGpu &&
+                fpsSettings.NvidiaMaxPerformance && fpsSettings.DisableFullscreenOptimizations,
+                "The optional Game Mode FPS settings persist to JSON.");
+            var fakeGame = Path.Combine(tempRoot, "FpsGame.exe");
+            File.WriteAllText(fakeGame, "fps");
+            var gpuApplied = GpuPreferenceNative.TryPreferHighPerformance(fakeGame, out var previousGpu, out var hadGpu, out var gpuError);
+            using (var gpuKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(GpuPreferenceNative.KeyPath))
+            {
+                var gpuValue = gpuKey?.GetValue(fakeGame) as string;
+                Check("gpu-preference-apply", gpuApplied && gpuValue == GpuPreferenceNative.HighPerformanceValue, gpuError ?? "High-performance GPU preference was written.");
+            }
+
+            GpuPreferenceNative.Restore(fakeGame, previousGpu, hadGpu);
+            using (var gpuKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(GpuPreferenceNative.KeyPath))
+            {
+                var restoredGpu = gpuKey?.GetValue(fakeGame) as string;
+                Check("gpu-preference-restore", restoredGpu == previousGpu, "GPU preference was restored.");
+            }
+
+            var fullscreenApplied = FullscreenCompatNative.TryDisableOptimizations(fakeGame, out var previousLayers, out var hadLayers, out var layersError);
+            using (var layersKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(FullscreenCompatNative.KeyPath))
+            {
+                var layersValue = layersKey?.GetValue(fakeGame) as string;
+                Check("fullscreen-compat-apply", fullscreenApplied && layersValue is not null && layersValue.Contains(FullscreenCompatNative.DisableFlag),
+                    layersError ?? "Fullscreen optimizations were disabled.");
+            }
+
+            FullscreenCompatNative.Restore(fakeGame, previousLayers, hadLayers);
+            using (var layersKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(FullscreenCompatNative.KeyPath))
+            {
+                var restoredLayers = layersKey?.GetValue(fakeGame) as string;
+                Check("fullscreen-compat-restore", restoredLayers == previousLayers, "Fullscreen compatibility flags were restored.");
+            }
+
+            var timerApplied = TimerNative.TryRequestOneMillisecond(out _, out var timerError);
+            TimerNative.Release();
+            Check("timer-resolution", timerApplied, timerError ?? "1 ms timer resolution can be requested and released.");
             Check("update-version-parse", AppVersion.TryParse("v1.2.0", out var parsedUpdate) && parsedUpdate == new Version(1, 2, 0),
                 "GitHub release tags parse into versions.");
             Check("update-version-newer", AppVersion.IsNewer(new Version(1, 2, 0), new Version(1, 1, 0)) &&
@@ -201,6 +250,9 @@ public static class SelfTest
                 Check("dummy-affinity-applied", ProcessNative.TryGetAffinityMask(dummy.Id, out var limitedMask) && limitedMask == physicalMask,
                     $"Dummy affinity is 0x{limitedMask:X}.");
                 Check("dummy-affinity-restore", ProcessNative.TrySetAffinityMask(dummy.Id, originalMask, out var restoreAffinityError), restoreAffinityError ?? "Restored dummy affinity.");
+            var memoryApplied = GameMemoryNative.TryKeepWorkingSet(dummy.Id, out var previousMemory, out var memoryError);
+            var memoryRestored = GameMemoryNative.TryRestoreMemoryPriority(dummy.Id, previousMemory, out var memoryRestoreError);
+            Check("game-memory-priority", memoryApplied && memoryRestored, memoryApplied ? memoryRestoreError ?? "Game memory priority can be raised and restored." : memoryError ?? "Could not keep the dummy working set.");
             }
             else
             {
@@ -224,6 +276,14 @@ public static class SelfTest
             isolated.Settings.PauseSearch = false;
             isolated.Settings.PauseSysMain = false;
             isolated.Settings.AutoBoost = false;
+            isolated.Settings.IsolateBackgroundCores = false;
+            isolated.Settings.DisableCoreParking = false;
+            isolated.Settings.UseHighTimerResolution = false;
+            isolated.Settings.KeepGameInRam = false;
+            isolated.Settings.RetrimSuspended = false;
+            isolated.Settings.PreferHighPerformanceGpu = false;
+            isolated.Settings.NvidiaMaxPerformance = false;
+            isolated.Settings.DisableFullscreenOptimizations = false;
 
             var currentName = Path.GetFileName(Environment.ProcessPath) ?? "Optimizer.exe";
             foreach (var process in ProcessNative.EnumerateProcesses())
@@ -303,6 +363,43 @@ public static class SelfTest
                 var dummyRestored = ProcessNative.TryGetAffinityMask(dummy.Id, out var restoredDummyMask) && restoredDummyMask == beforeDummyMask;
                 Check("cpu-affinity-engine-restore", cpuRestore.Success && dummyRestored,
                     dummyRestored ? "Dummy affinity was restored after Idle." : "Dummy affinity was not restored.");
+
+                var backgroundRoot = Path.Combine(Path.GetTempPath(), "OptimizerSelfTestBg-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(backgroundRoot);
+                using var backgroundDummy = StartNamedDummy(backgroundRoot, "OptimizerBackground.exe");
+                isolated.Allowlist.Add(AllowlistEntry.FromPath(Path.Combine(backgroundRoot, "OptimizerBackground.exe")));
+                isolated.Settings.IsolateBackgroundCores = true;
+                engine.SaveProfile(isolated);
+                ProcessNative.TryGetAffinityMask(backgroundDummy?.Id ?? 0, out var beforeBackgroundMask);
+                var isolateBoost = engine.Boost();
+                Thread.Sleep(300);
+                var backgroundMask = topology.AllProcessorsMask & ~topology.BuildGameMask(true, false);
+                ProcessNative.TryGetAffinityMask(backgroundDummy?.Id ?? 0, out var isolatedMask);
+                var backgroundIsolated = backgroundDummy is not null && isolatedMask == backgroundMask;
+                Check("background-core-isolation", isolateBoost.Success && backgroundIsolated,
+                    isolateBoost.Success
+                        ? $"Background dummy isolated={backgroundIsolated}."
+                        : isolateBoost.Message);
+                var isolateRestore = engine.Restore();
+                Thread.Sleep(200);
+                var backgroundRestored = backgroundDummy is not null &&
+                                         ProcessNative.TryGetAffinityMask(backgroundDummy.Id, out var restoredBackgroundMask) &&
+                                         restoredBackgroundMask == beforeBackgroundMask;
+                Check("background-core-isolation-restore", isolateRestore.Success && backgroundRestored,
+                    backgroundRestored ? "Background dummy affinity was restored after Idle." : "Background dummy affinity was not restored.");
+                try
+                {
+                    if (backgroundDummy is not null && !backgroundDummy.HasExited)
+                    {
+                        backgroundDummy.Kill(entireProcessTree: true);
+                    }
+                }
+                catch
+                {
+                    // Background dummy cleanup is best-effort.
+                }
+
+                try { Directory.Delete(backgroundRoot, recursive: true); } catch { /* ignored */ }
                 try
                 {
                     if (launcherDummy is not null && !launcherDummy.HasExited)

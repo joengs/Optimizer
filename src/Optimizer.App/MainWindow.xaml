@@ -350,6 +350,7 @@
             </Grid>
 
             <Grid x:Name="SettingsPage" Visibility="Collapsed">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <StackPanel>
                     <TextBlock Text="Settings" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12" />
                     <Border Background="{StaticResource PanelBrush}" CornerRadius="8" Padding="16">
@@ -362,6 +363,14 @@
                             <CheckBox x:Name="PauseSysMainBox" Content="Pause SysMain in Game Mode" Checked="SettingsChanged" Unchecked="SettingsChanged" />
                             <CheckBox x:Name="PhysicalCoresBox" Content="Use physical CPU cores only in Game Mode" Checked="SettingsChanged" Unchecked="SettingsChanged" />
                             <CheckBox x:Name="OneCcdBox" Content="Keep the game on one CCD in Game Mode" Checked="SettingsChanged" Unchecked="SettingsChanged" />
+                            <CheckBox x:Name="IsolateBackgroundBox" Content="Keep background apps off the game cores in Game Mode" Checked="SettingsChanged" Unchecked="SettingsChanged" />
+                            <CheckBox x:Name="DisableCoreParkingBox" Content="Disable core parking in Game Mode" Checked="SettingsChanged" Unchecked="SettingsChanged" />
+                            <CheckBox x:Name="HighTimerBox" Content="Use 1 ms timer resolution in Game Mode" Checked="SettingsChanged" Unchecked="SettingsChanged" />
+                            <CheckBox x:Name="KeepGameInRamBox" Content="Keep the game working set in RAM in Game Mode" Checked="SettingsChanged" Unchecked="SettingsChanged" />
+                            <CheckBox x:Name="RetrimSuspendedBox" Content="Re-trim suspended apps every 30 seconds in Game Mode" Checked="SettingsChanged" Unchecked="SettingsChanged" />
+                            <CheckBox x:Name="PreferGpuBox" Content="Prefer the high-performance GPU for listed games" Checked="SettingsChanged" Unchecked="SettingsChanged" />
+                            <CheckBox x:Name="NvidiaMaxBox" Content="Ask NVIDIA for maximum performance in Game Mode" Checked="SettingsChanged" Unchecked="SettingsChanged" />
+                            <CheckBox x:Name="FullscreenOptBox" Content="Disable fullscreen optimizations for listed games" Checked="SettingsChanged" Unchecked="SettingsChanged" />
                             <CheckBox x:Name="StartWithWindowsBox" Content="Start O7 Optimizer when Windows starts" Checked="SettingsChanged" Unchecked="SettingsChanged" />
                             <CheckBox x:Name="CheckForUpdatesBox" Content="Check GitHub for a new version when O7 Optimizer starts" Checked="SettingsChanged" Unchecked="SettingsChanged" />
                             <DockPanel Margin="0,4,0,8">
@@ -371,7 +380,11 @@
                             <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"
                                        Text="CPU core limits are optional and apply to listed games, launchers, and helpers in the game folder. Physical cores only is a software stand-in for turning SMT off. One CCD keeps the game on a single chiplet. Each game can override these general settings on the Games page. Windows cannot disable SMT itself; that stays a BIOS setting. A game with anti-cheat may need a restart after enabling these." />
                             <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"
-                                       Text="Game Mode also trims RAM from suspended apps and clears standby memory. Video memory is freed by suspending background GPU apps. Windows cannot empty another app's VRAM directly." />
+                                       Text="Background-core isolation pins allowlisted and kept-running apps to the cores the game is not using. Core parking and 1 ms timer resolution stay on only while Game Mode is on. These options restore on Idle." />
+                            <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"
+                                       Text="Game Mode also trims RAM from suspended apps and clears standby memory. Keep the game in RAM raises the game memory priority. Re-trim runs every 30 seconds and skips the standby purge. Video memory is freed by suspending background GPU apps. Windows cannot empty another app's VRAM directly." />
+                            <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"
+                                       Text="GPU options prefer the discrete GPU, ask NVIDIA for maximum performance, and disable fullscreen optimizations for listed games. They restore on Idle. Hardware-accelerated GPU scheduling is left unchanged because it needs a reboot." />
                             <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"
                                        Text="Start with Windows launches O7 Optimizer minimized to the tray after you sign in. It uses an elevated startup task so Windows does not need a separate UAC prompt every time." />
                             <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"
@@ -379,6 +392,7 @@
                         </StackPanel>
                     </Border>
                 </StackPanel>
+                </ScrollViewer>
             </Grid>
         </Grid>
     </DockPanel>

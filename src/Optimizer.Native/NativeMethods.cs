@@ -170,6 +170,47 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
+    [DllImport("ntdll.dll")]
+    public static extern int NtQueryTimerResolution(out uint minimumResolution, out uint maximumResolution, out uint currentResolution);
+
+    [DllImport("ntdll.dll")]
+    public static extern int NtSetTimerResolution(uint desiredResolution, bool setResolution, out uint currentResolution);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SetProcessInformation(IntPtr process, int processInformationClass, ref MemoryPriorityInformation information, int size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool GetProcessInformation(IntPtr process, int processInformationClass, ref MemoryPriorityInformation information, int size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SetProcessWorkingSetSizeEx(IntPtr process, IntPtr minimumWorkingSetSize, IntPtr maximumWorkingSetSize, uint flags);
+
+    public const int ProcessMemoryPriority = 0;
+    public const uint MemoryPriorityNormal = 5;
+    public const uint QuotaLimitsHardWsMinEnable = 0x00000001;
+    public const uint QuotaLimitsHardWsMinDisable = 0x00000002;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MemoryPriorityInformation
+    {
+        public uint MemoryPriority;
+    }
+
+    public static readonly Guid ProcessorPowerSubgroup = new("54533251-82be-4824-96c1-47b60b740d00");
+    public static readonly Guid ProcessorMinCoresSetting = new("0cc5b647-c1df-4637-891a-dec35c318583");
+
+    [DllImport("powrprof.dll", EntryPoint = "PowerReadACValueIndex")]
+    public static extern uint PowerReadAcValueIndex(IntPtr rootPowerKey, ref Guid schemeGuid, ref Guid subgroup, ref Guid setting, out uint value);
+
+    [DllImport("powrprof.dll", EntryPoint = "PowerReadDCValueIndex")]
+    public static extern uint PowerReadDcValueIndex(IntPtr rootPowerKey, ref Guid schemeGuid, ref Guid subgroup, ref Guid setting, out uint value);
+
+    [DllImport("powrprof.dll", EntryPoint = "PowerWriteACValueIndex")]
+    public static extern uint PowerWriteAcValueIndex(IntPtr rootPowerKey, ref Guid schemeGuid, ref Guid subgroup, ref Guid setting, uint value);
+
+    [DllImport("powrprof.dll", EntryPoint = "PowerWriteDCValueIndex")]
+    public static extern uint PowerWriteDcValueIndex(IntPtr rootPowerKey, ref Guid schemeGuid, ref Guid subgroup, ref Guid setting, uint value);
+
     [DllImport("powrprof.dll")]
     public static extern uint PowerGetActiveScheme(IntPtr userRootPowerKey, out IntPtr activePolicyGuid);
 

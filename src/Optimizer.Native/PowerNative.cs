@@ -54,6 +54,33 @@ public static class PowerNative
         return NativeMethods.HighPerformanceScheme;
     }
 
+    public static bool TryReadMinCores(Guid scheme, out uint ac, out uint dc)
+    {
+        ac = 0;
+        dc = 0;
+        var schemeGuid = scheme;
+        var subgroup = NativeMethods.ProcessorPowerSubgroup;
+        var setting = NativeMethods.ProcessorMinCoresSetting;
+        return NativeMethods.PowerReadAcValueIndex(IntPtr.Zero, ref schemeGuid, ref subgroup, ref setting, out ac) == 0 &&
+               NativeMethods.PowerReadDcValueIndex(IntPtr.Zero, ref schemeGuid, ref subgroup, ref setting, out dc) == 0;
+    }
+
+    public static bool TryWriteMinCores(Guid scheme, uint ac, uint dc, out string? error)
+    {
+        error = null;
+        var schemeGuid = scheme;
+        var subgroup = NativeMethods.ProcessorPowerSubgroup;
+        var setting = NativeMethods.ProcessorMinCoresSetting;
+        if (NativeMethods.PowerWriteAcValueIndex(IntPtr.Zero, ref schemeGuid, ref subgroup, ref setting, ac) != 0 ||
+            NativeMethods.PowerWriteDcValueIndex(IntPtr.Zero, ref schemeGuid, ref subgroup, ref setting, dc) != 0)
+        {
+            error = "Could not update processor core parking.";
+            return false;
+        }
+
+        return TrySetScheme(scheme, out error);
+    }
+
     public static string DescribeScheme(Guid scheme)
     {
         if (scheme == NativeMethods.UltimatePerformanceScheme) return "Ultimate Performance";
